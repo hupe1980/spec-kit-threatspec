@@ -89,7 +89,7 @@ severity:
 
 `block_on` lists the severities that prevent convergence while a threat of that severity is still `open`. Default `[critical]`. Compared against the threat's `severity_override.level` when present, otherwise its computed `severity`.
 
-> **`severity.matrix` is inert.** `config-template.yml` ships `matrix: default`, but nothing reads it. The likelihood × impact matrix comes from the first loaded profile that declares `severity_matrix` — in practice `profiles/stride.yaml`, which defines the levels (`low: 0, medium: 34, high: 67`, OTM's 0–100 scale) and the 3×3 grid. To change the matrix, edit or add a profile.
+The likelihood × impact matrix comes from the first loaded profile that declares `severity_matrix`, in practice `profiles/stride.yaml`: levels `low: 0, medium: 34, high: 67` on OTM's 0–100 scale and a 3×3 grid. To change it, edit or add a profile.
 
 ### `risk_acceptance`
 
@@ -113,7 +113,7 @@ model:
 
 | Key | Default | Effect |
 |---|---|---|
-| `baseline` | `.specify/memory/threat-model.yaml` | Project-level model inherited by each new feature model, for trust zones, assets, actors, and decisions shared across features. Read at `init` only, and silently skipped when the path does not exist. Recorded in the feature model as a path relative to the feature directory. |
+| `baseline` | `.specify/memory/threat-model.yaml` | Project model for what features share: trust zones, assets, actors, threats, mitigations, decisions, dispositions. `baseline init` creates it, `baseline promote` fills it. New feature models extend it once it exists, as a path relative to the feature directory. |
 | `write_requirements_to_spec` | `true` | Publishes the `SR-###` block into `spec.md` between `<!-- threatspec:begin -->` and `<!-- threatspec:end -->`. `render --no-spec` overrides it for one run. |
 | `render_markdown` | `true` | Writes the human-readable `threat-model.md`. `render --no-markdown` overrides it for one run. |
 | `diagram` | `mermaid` | `mermaid` embeds a data-flow diagram in `threat-model.md`; `none` omits it. |
@@ -125,21 +125,14 @@ verification:
   test_command: ""
   scanners: []
   evidence_markers: ["SR-"]
-  test_dirs: [tests, test, spec, __tests__]
+  test_dirs: [tests, test, spec, __tests__, fuzz, benches]
 ```
 
 | Key | Default | Consumed by | Effect |
 |---|---|---|---|
-| `test_dirs` | `[tests, test, spec, __tests__]` | engine | Directories searched when collecting evidence. In a git work tree the engine lists them with `git ls-files`, so anything a `.gitignore` excludes is skipped; elsewhere it walks them and never enters `node_modules`, `dist`, `build`, `target`, `vendor`, `coverage`, `__pycache__`, or hidden directories. |
-| `evidence_markers` | `["SR-"]` | engine | Substrings searched in those files to tie a test to a requirement. A marker may be qualified with the feature (`rag-assistant/SR-001`, `test_rag_assistant_sr_001`); a bare one counts only while no other feature defines the same id. `[]` turns marker evidence off for projects that keep planning ids out of tracked files: no file is tied by marker, `evidence.marker` is `null`, and remediation tasks do not ask for one. Omitting the key keeps the default. |
+| `test_dirs` | `[tests, test, spec, __tests__, fuzz, benches]` | engine | Directories searched when collecting evidence, including `fuzz/fuzz_targets`. In a git work tree the engine lists them with `git ls-files`, so anything a `.gitignore` excludes is skipped; elsewhere it walks them and never enters `node_modules`, `dist`, `build`, `target`, `vendor`, `coverage`, `__pycache__`, or hidden directories. |
+| `evidence_markers` | `["SR-"]` | engine | Substrings searched in those files to tie a test to a requirement. A marker may be qualified with the feature (`007-rag-assistant/SR-001`, `test_rag_assistant_sr_001`); a bare one counts only while no other feature defines the same id. `[]` is for projects that keep planning ids out of tracked files: evidence then comes from test paths named in the requirement's `[SR-###]` tasks and from `requirements[].evidence`, `evidence.marker` is `null`, and remediation tasks ask to name the test path. Omitting the key keeps the default. |
 | `test_command` | `""` (none) | agent | When non-empty, converge runs exactly this command once from the repository root and treats per-test results as evidence. Empty means evidence is located but nothing is executed. `--run-tests` in `$ARGUMENTS` also triggers it, but only if a command is configured. |
-| `scanners` | `[]` | agent | Scanner outputs converge may cite as evidence, recorded with `method: scan`. Never as a verdict on its own. |
+| `scanners` | `[]` | agent | Scanner outputs converge may cite as evidence, recorded with `method: scan`. Never as a verdict on its own. Prefer `threatspec.sh record`, which stores the run. |
 
 The engine does not execute `test_command` or `scanners` itself. `converge-scan` echoes both back under `config.verification` in its output, and the converge command prompt decides what to run. Running anything is opt-in: with no `test_command` set and no `--run-tests`, converge reads artifacts and runs nothing.
-
-## Known inconsistencies
-
-Two defaults disagree between files. Neither changes behaviour, because the engine hard-codes the same fallbacks, but the manifest is the thinner of the two:
-
-- `verification.test_dirs` appears in `config-template.yml` and in the engine, but not in `extension.yml`'s `config.defaults`.
-- `severity.matrix` appears in `config-template.yml`, `extension.yml`, and the README, but no code path reads it.

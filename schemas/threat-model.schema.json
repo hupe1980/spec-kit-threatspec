@@ -33,7 +33,8 @@
             "required": ["path", "sha256"],
             "properties": {
               "path": { "type": "string" },
-              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "sections": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Short hash per heading, for drift reports" }
             }
           }
         },
@@ -291,7 +292,9 @@
               }
             }
           },
-          "tasks": { "type": "array", "items": { "type": "string", "pattern": "^T[0-9]{3,}$" } },
+          "tasks": { "type": "array", "items": { "type": "string", "pattern": "^T[0-9]{3,}[a-z]?$" } },
+          "method": { "enum": ["test", "scan", "ci", "review", "manual"], "description": "How the requirement is proven: test (default), scan or ci (a recorded run), review, manual" },
+          "evidence": { "type": "array", "items": { "type": "string" }, "description": "Paths that prove the requirement, counted without a marker" },
           "constitution": { "type": "string" },
           "notes": { "type": "string" }
         }
@@ -305,7 +308,7 @@
         "properties": {
           "id": { "type": "string", "pattern": "^verification\\.[a-z0-9.-]+$" },
           "requirement": { "$ref": "#/$defs/srId" },
-          "method": { "enum": ["test", "review", "scan", "manual", "evidence"] },
+          "method": { "enum": ["test", "review", "scan", "ci", "manual", "evidence"] },
           "evidence": { "type": "string", "minLength": 1 },
           "result": { "enum": ["pass", "fail", "partial", "inconclusive"] },
           "verdict": { "enum": ["verified", "implemented-unverified", "partial", "missing"] },

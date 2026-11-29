@@ -7,7 +7,7 @@ template = "index.html"
 hero_kicker = "A Spec Kit extension"
 install_cmd = """
 # From a release archive (the CLI asks you to confirm the untrusted URL)
-specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.3.2.zip
+specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.0.zip
 
 # Or register this repository's catalog once, then install by name
 specify extension catalog add https://raw.githubusercontent.com/hupe1980/spec-kit-threatspec/main/catalog.json --name threatspec --install-allowed
@@ -15,7 +15,7 @@ specify extension add threatspec
 """
 chain = """Asset ─▶ Threat ─▶ Mitigation ─▶ Security Requirement (SR-###)
                                       ├──▶ Task (T###)      tasks.md
-                                      ├──▶ Verification     test | review | scan | evidence
+                                      ├──▶ Verification     test | review | scan | ci (recorded runs)
                                       └──▶ Convergence      every link resolved, every SR verified"""
 
 [[extra.workflow]]
@@ -61,7 +61,7 @@ writes = "threat-model.yaml, threat-model.md, the marked block in spec.md"
 
 [[extra.commands]]
 name = "/speckit-threatspec-check"
-does = "Deterministic checks C1–C12 and coverage tables from the engine, plus ten semantic passes; report in the /speckit-analyze shape; --format sarif for GitHub code scanning."
+does = "Deterministic checks C1–C14 and coverage tables from the engine, plus ten semantic passes; report in the /speckit-analyze shape; --format sarif for GitHub code scanning."
 writes = "optional security/check-report.md"
 
 [[extra.commands]]

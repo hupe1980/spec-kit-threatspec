@@ -301,7 +301,11 @@ def test_converge_apply_leaves_model_untouched_when_task_append_fails(engine, ra
 
 
 def _sibling_feature_with(rag_repo, rid, name="008-billing"):
-    """A second feature that reuses `rid`: SR ids are feature-local, so this is legitimate."""
+    """A second feature that reuses `rid`: SR ids are feature-local, so this is legitimate. The fixture's task
+    T012 names the shared test file, which would make it this feature's evidence; drop that, so the marker decides."""
+    tasks = rag_repo / "specs" / "007-rag-assistant" / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace(" in tests/agent/test_prompt_injection.py", ""),
+                     encoding="utf-8")
     d = rag_repo / "specs" / name
     d.mkdir(parents=True)
     (d / "threat-model.yaml").write_text(yaml.safe_dump({"requirements": [{"id": rid, "statement": "x"}]}),

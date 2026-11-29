@@ -276,3 +276,15 @@ def test_techniques_ignores_a_stale_feature_json(engine, rag_repo, monkeypatch, 
     (rag_repo / ".specify" / "feature.json").write_text(json.dumps({"feature_directory": "specs/gone"}))
     monkeypatch.delenv("SPECIFY_FEATURE_DIRECTORY", raising=False)
     assert engine.main(["--repo", str(rag_repo), "techniques"]) == 0
+
+
+def test_extends_outside_the_repository_is_refused(engine, rag_repo, rag_feature, tmp_path):
+    outside = tmp_path / "elsewhere.yaml"
+    outside.write_text(yaml.safe_dump({"threatspec": {}, "assets": [{"id": "asset.secret", "name": "s"}]}))
+    model = _model(rag_feature)
+    model["threatspec"]["extends"] = str(outside)
+    _save(rag_feature, model)
+    paths, cfg = engine.Paths(rag_repo, rag_feature), engine.load_config(rag_repo)
+    assert engine.load_baseline(model, paths.model) is None
+    findings, _ = engine.run_checks(paths, cfg)
+    assert any(f.check == "C2" and "outside the repository" in f.summary for f in findings)

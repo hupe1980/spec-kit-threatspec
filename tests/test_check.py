@@ -27,7 +27,7 @@ def test_good_fixture_only_reports_expected_gaps(engine, rag_repo, rag_feature):
     # The golden fixture records real source hashes → no drift
     assert "C9" not in ids
     assert metrics["requirements"] == 3 and metrics["requirements_with_tasks"] == 3
-    assert engine.worst_severity(findings) == "high"  # SR-001/SR-003 mitigate high/critical threats
+    assert engine.worst_severity(findings) == "medium"  # C6 stays MEDIUM until converge has run once
 
 
 def test_broken_fixture_reports_c2_c3_c4_c7_c10_c11(engine, tmp_path):
@@ -59,6 +59,12 @@ def test_drift_detected_after_spec_change(engine, rag_repo, rag_feature):
 
 
 def test_c6_severity_follows_implementation_state(engine, rag_repo, rag_feature):
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    c6 = {f.location.split("#")[1]: f for f in findings if f.check == "C6"}
+    assert c6["SR-001"].severity == "medium"    # tasks done, critical threat, but converge never ran
+    assert "HIGH once converge has run" in c6["SR-001"].summary
+    (rag_feature / "security").mkdir()
+    (rag_feature / "security" / "convergence-report.json").write_text("{}", encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
     c6 = {f.location.split("#")[1]: f for f in findings if f.check == "C6"}
     assert c6["SR-001"].severity == "high"      # tasks done, mitigates a critical threat
@@ -296,3 +302,66 @@ def test_malformed_sources_are_a_c1_finding_not_a_crash(engine, rag_repo, rag_fe
     model_path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
     assert "C1" in checks(findings)
+
+
+def test_untagged_mention_is_a_medium_c5_with_the_line(engine, rag_repo, rag_feature):
+    tasks = rag_feature / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("[SR-002]", "(SR-002)"), encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    c5 = [f for f in findings if f.check == "C5"]
+    assert len(c5) == 1 and c5[0].severity == "medium"
+    assert "tasks.md:13 (T013)" in c5[0].summary and "[SR-002]" in c5[0].recommendation
+
+
+def test_deterrent_only_mitigation_is_a_medium_c3(engine, rag_repo, rag_feature):
+    model_path = rag_feature / "threat-model.yaml"
+    model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+    for m in model["mitigations"]:
+        if m["id"] == "mitigation.rate-limit-ask":
+            m["attributes"]["kind"] = "deterrent"
+    model_path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    c3 = [f for f in findings if f.check == "C3"]
+    assert [f.location.split("#")[1] for f in c3] == ["threat.inference-exhaustion"]
+    assert c3[0].severity == "medium" and "deterrents" in c3[0].summary
+
+
+def _feature_defining(repo, rid, name="008-billing"):
+    d = repo / "specs" / name
+    d.mkdir(parents=True)
+    (d / "threat-model.yaml").write_text(yaml.safe_dump({"requirements": [{"id": rid, "statement": "x"}]}), encoding="utf-8")
+
+
+def test_c14_bare_shared_id_in_source(engine, rag_repo, rag_feature):
+    src = rag_repo / "src" / "agent" / "limits.py"
+    src.write_text("# enforces SR-002 per user\nLIMIT = 5\n", encoding="utf-8")
+    (rag_repo / "docs").mkdir()
+    (rag_repo / "docs" / "notes.md").write_text("SR-002 is documented here\n", encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    assert "C14" not in checks(findings)  # no other feature defines SR-002 yet
+    _feature_defining(rag_repo, "SR-002")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    c14 = [f for f in findings if f.check == "C14"]
+    assert [f.location for f in c14] == ["src/agent/limits.py#L1"]  # docs and tests are not source
+    assert c14[0].severity == "low" and "008-billing" in c14[0].summary
+    assert "`007-rag-assistant/SR-002`" in c14[0].recommendation
+    sarif = json.loads(engine.report_sarif(findings, engine.Paths(rag_repo, rag_feature)))
+    (c14_result,) = [r for r in sarif["runs"][0]["results"] if r["ruleId"] == "C14"]
+    assert c14_result["locations"][0]["physicalLocation"] == {"artifactLocation": {"uri": "src/agent/limits.py"},
+                                                              "region": {"startLine": 1}}
+    src.write_text("# enforces 007-rag-assistant/SR-002 per user\n", encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    assert "C14" not in checks(findings)
+
+
+def test_c14_line_for_identifier_spelling_and_c5_cross_reference(engine, rag_repo, rag_feature):
+    _feature_defining(rag_repo, "SR-002")
+    (rag_repo / "src" / "agent" / "ids.py").write_text("x = 1\n\ndef check_sr_002():\n    pass\n", encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    assert [f.location for f in findings if f.check == "C14"] == ["src/agent/ids.py#L3"]
+    tasks = rag_feature / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("[SR-002]", "").replace(
+        "[SR-003] Require", "[SR-003] Require (reuses the SR-002 limiter)"), encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    (c5,) = [f for f in findings if f.check == "C5"]
+    assert c5.severity == "high" and "has no task" in c5.summary

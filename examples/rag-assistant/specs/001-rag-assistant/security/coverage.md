@@ -8,6 +8,7 @@ Surfaces present: agent-autonomy, audit-relevant, authentication, authorization,
 |---|---|---|---|---|---|---|---|
 | stride | credential-theft | Spoofing | authentication | yes | **threat** | `threat.sso-session-replay` |  |
 | stride | identity-spoofing | Spoofing | authentication, network-boundary | yes | **uncovered** | — |  |
+| stride | integrity-check-mistaken-for-authentication | Spoofing | — | yes | **uncovered** | — |  |
 | stride | data-tampering-in-transit | Tampering | network-boundary | yes | **threat** | `threat.in-transit-tampering` |  |
 | stride | data-tampering-at-rest | Tampering | persistent-store | yes | **threat** | `threat.kb-out-of-band-tamper` |  |
 | stride | injection | Tampering | external-input | yes | **threat** | `threat.question-backend-injection` |  |
@@ -64,4 +65,4 @@ Surfaces present: agent-autonomy, audit-relevant, authentication, authorization,
 
 Needs clarification (no requirement expected): `threat.needs-clarification-document-visibility`, `threat.needs-clarification-model-hosting`, `threat.needs-clarification-retention`, `threat.needs-clarification-ticket-api-identity`
 
-**Uncovered techniques** (surfaces present, no threat, no disposition): identity-spoofing
+**Uncovered techniques** (surfaces present, no threat, no disposition): identity-spoofing, integrity-check-mistaken-for-authentication

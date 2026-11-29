@@ -4,6 +4,42 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+Checks and evidence from the same field feedback.
+
+### Added
+
+- `record --requirement SR-### -- <command>` runs a command once and stores exit code, output, commit, and an adapter summary under `security/records/`; `--ci-url <url> --result pass|fail` records a CI run. Adapters: `cargo-deny` (advisory ids, failed checks) and `cargo-mutants` (counts and missed mutants from `outcomes.json`). `converge-scan` lists records per requirement and whether each is current. (TS-30)
+- `requirements[].method` (`test`, `scan`, `ci`, `review`, `manual`): a `scan` or `ci` requirement is verified only by a passing record in the feature's own `security/records/` (a CI record for `ci`), and its remediation task asks for one instead of a test. The `cargo-mutants` adapter fails closed when the run wrote no fresh `outcomes.json`. (TS-30)
+- Evidence from test paths named in a requirement's `[SR-###]` tasks and from `requirements[].evidence`, listed under `evidence.named`. With `evidence_markers: []` these are the evidence, and remediation tasks ask to name the test path. (TS-06, TS-27)
+- C14 (LOW): a bare `SR-###` in non-test source while several features define it. (TS-26)
+- `append:` in patches adds list items to an entry, e.g. an acceptance scenario, without restating the list. (TS-17)
+- `fmt [file] [--check]` rewrites an agent-written patch, incoming model, or verdicts file in block style and reports unknown keys. (TS-12, TS-25)
+- `stride` profile 0.3: technique `integrity-check-mistaken-for-authentication` (Spoofing, always applicable, CWE-290/345); `injection` names CWE-117 and CWE-150; techniques carry check hints, printed by `techniques`, including "does any acceptance scenario change the length?" for authenticated formats. Existing models list the new technique as `uncovered` until it is evaluated. (TS-13, TS-18, TS-20)
+
+### Changed
+
+- C5 is MEDIUM and names the line when the id appears untagged in a task (`(SR-004)`), instead of HIGH "has no task". (TS-22)
+- C6 is HIGH only once converge has run for the feature; before that it stays MEDIUM. (TS-14)
+- C3 flags a threat mitigated only by deterrents (MEDIUM). (TS-24)
+- C9 names the changed sections of `spec.md`/`plan.md` and recommends `rehash --feature-dir <dir>` when only wording sections changed, the model command otherwise. Sources record a short hash per heading; `rehash` adds them to older models. (TS-28, TS-11)
+- `merge --patch` reads `security/incoming-threat-model.patch.yaml` by default and a full merge `security/incoming-threat-model.yaml`, so a patch no longer overwrites the record of the last full model. (TS-16)
+- The merge summary counts added, updated, removed, kept, and retired entries per section, dispositions, actors, exclusions, and surfaces included. (TS-05)
+- An acceptance scenario written as one sentence, "Given …, when …, then …", is split into `{given, when, then}`. (TS-19)
+- Default `test_dirs` include `fuzz` and `benches`. (TS-29)
+- `severity.matrix` is gone from the configuration template and manifest defaults; nothing read it.
+- A baseline outside the repository is never loaded and is a C2 finding.
+- SARIF results carry the line of a line-anchored finding (C14), so code scanning annotates it.
+- The `uv` fallback in both wrappers pins major versions: `pyyaml>=6,<7`, `jsonschema>=4,<5`.
+
+### Documentation
+
+- The model command shows acceptance scenarios as objects, lists the `classification` values, says a threat is a `threats[]` entry and never a disposition, and writes free text in block style with quotes. (TS-19, TS-23, TS-31, TS-25)
+- The converge command shows a `method: scan` verdict citing a record. (TS-10)
+- The design page drops its stale roadmap; ThreatSpec's own threat model covers `record` (T12, T13).
+- SARIF output reports tool version `0.4.0`.
+
 ## [0.3.2] - 2026-11-29
 
 Fixes from ten repositories running 0.3.1. Ids refer to the field feedback items.

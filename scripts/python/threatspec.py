@@ -7,11 +7,13 @@ Subcommands
   validate        Validate a model against the ThreatSpec schema and reference rules
   merge           Merge an LLM-produced model into the existing one (stable ids, human fields kept);
                   --patch applies a partial document keyed by id instead of a complete one
+  record          Run a command once (or record a CI run) as evidence: security/records/SR-###-<time>.json
   baseline        init: write the project baseline at model.baseline; promote: move feature entries into it
+  fmt             Normalise an agent-written incoming, patch, or verdicts file before merge or converge-apply
   rehash          Re-record the spec.md/plan.md hashes after an edit that left the model valid
   techniques      List profile surfaces, techniques, and mitigation patterns (md | json); needs no feature
   render          Render threat-model.md and the SR block inside spec.md
-  check           Run gap checks C1–C13 (md | json | sarif), exit code reflects severity
+  check           Run gap checks C1–C14 (md | json | sarif), exit code reflects severity
   coverage        Technique × surface × threat/disposition and SR → threat/mitigation/task tables
   converge-scan   Collect per-requirement evidence facts for the converge command
   converge-apply  Record verdicts, write the convergence report, append remediation tasks
@@ -47,6 +49,8 @@ TEMPLATES_DIR = EXT_ROOT / "templates"
 MODEL_FILE = "threat-model.yaml"
 RENDER_FILE = "threat-model.md"
 SECURITY_DIR = "security"
+INCOMING_FILE = "incoming-threat-model.yaml"
+PATCH_FILE = "incoming-threat-model.patch.yaml"
 BEGIN_MARK = "<!-- threatspec:begin -->"
 END_MARK = "<!-- threatspec:end -->"
 
@@ -397,9 +401,13 @@ def baseline_path(model: Dict[str, Any], model_path: Path) -> Optional[Path]:
     return (find_repo_root(model_path.parent) / p).resolve()
 
 
+def _inside_repo(p: Path, model_path: Path) -> bool:
+    return p.resolve().is_relative_to(find_repo_root(model_path.parent).resolve())
+
+
 def load_baseline(model: Dict[str, Any], model_path: Path) -> Optional[Dict[str, Any]]:
     p = baseline_path(model, model_path)
-    if not p or not p.exists():
+    if not p or not p.exists() or not _inside_repo(p, model_path):
         return None
     data = load_yaml(p)
     return data if isinstance(data, dict) else None
@@ -407,6 +415,9 @@ def load_baseline(model: Dict[str, Any], model_path: Path) -> Optional[Dict[str,
 
 def baseline_missing(model: Dict[str, Any], model_path: Path) -> List[str]:
     p = baseline_path(model, model_path)
+    if p and not _inside_repo(p, model_path):
+        return [f"threatspec.extends names {model['threatspec']['extends']}, which is outside the repository; "
+                "a baseline must live in the project"]
     if p and not p.exists():
         return [f"threatspec.extends names {model['threatspec']['extends']}, which does not exist "
                 "(create it with `baseline init`, or set extends: null)"]
@@ -480,12 +491,69 @@ def recorded_sources(model: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             if isinstance(s, dict) and s.get("path")}
 
 
-def sources_for(paths: Paths) -> List[Dict[str, str]]:
+HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
+# Spec sections whose edits change wording, not what is modelled: drift there is a rehash candidate.
+WORDING_SECTION_RE = re.compile(r"requirement|scenario|stor(?:y|ies)|acceptance|success|criteria|edge case|"
+                                r"clarification|assumption|overview|summary|testing|notes", re.I)
+
+
+def section_hashes(path: Path) -> Dict[str, str]:
+    """Short hash per heading (levels 1–3, outside code fences), keyed `Parent › Child`; text before the first
+    heading is `(top)`. Same normalisation as `source_hash`."""
+    text = path.read_text(encoding="utf-8")
+    if path.name == "spec.md":
+        text = strip_managed_block(text)
+    sections: Dict[str, List[str]] = {"(top)": []}
+    trail: List[str] = []
+    current, fence = "(top)", False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        m = None if fence else HEADING_RE.match(line)
+        if m:
+            level = len(m.group(1))
+            trail = trail[:level - 1] + [re.sub(r"\s*\*\([^)]*\)\*$", "", m.group(2))]  # Spec Kit's *(mandatory)*
+            name = " › ".join(t for t in trail[1:] or trail)  # the document title is not part of the path
+            current = name
+            n = 2
+            while current in sections:
+                current = f"{name} ({n})"
+                n += 1
+            sections[current] = []
+        else:
+            sections[current].append(line)
+    return {k: hashlib.sha256("\n".join(v).strip().encode("utf-8")).hexdigest()[:16]
+            for k, v in sections.items() if k != "(top)" or "".join(v).strip()}
+
+
+def sources_for(paths: Paths) -> List[Dict[str, Any]]:
     out = []
     for p in (paths.spec, paths.plan):
         if p and p.exists():
-            out.append({"path": p.name, "sha256": source_hash(p)})
+            out.append({"path": p.name, "sha256": source_hash(p), "sections": section_hashes(p)})
     return out
+
+
+def section_changes(recorded: Dict[str, Any], current: Dict[str, Any]) -> Optional[List[str]]:
+    """Changed, added (+), and removed (−) section names, or None when the record predates section hashes."""
+    old, new = recorded.get("sections"), current.get("sections") or {}
+    if not isinstance(old, dict):
+        return None
+    return ([k for k in new if k in old and new[k] != old[k]] + [f"+{k}" for k in new if k not in old]
+            + [f"−{k}" for k in old if k not in new])
+
+
+def drift_advice(path: str, changes: Optional[List[str]], feature_dir: str) -> str:
+    rehash = f"`threatspec.sh rehash --feature-dir {feature_dir}`"
+    if changes is None:
+        return ("Re-run the model command; if you reviewed the edit and it changes no asset, flow, surface, or trust "
+                f"boundary, run {rehash} (it also starts tracking sections)")
+    if path == "spec.md" and changes and all(WORDING_SECTION_RE.search(c.lstrip("+−")) and "entit" not in c.lower()
+                                            for c in changes):
+        return (f"Only wording sections changed: if the edit adds no entity, flow, surface, or trust boundary, run {rehash}; "
+                "otherwise re-run the model command")
+    return ("Re-run the model command" + (" with --from-plan" if path == "plan.md" else "")
+            + f"; if you reviewed the edit and it changes nothing modelled, run {rehash}")
 
 
 # --------------------------------------------------------------------------- validation
@@ -551,6 +619,12 @@ def schema_validate(model: Dict[str, Any]) -> List[str]:
     return errors + builtin_validate(model)
 
 
+def _entity_fields(key: str) -> Tuple[Set[str], Set[str]]:
+    """Top-level and `attributes` fields of an entity list, from the schema."""
+    item = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"][key]["items"].get("properties") or {}
+    return set(item) - {"attributes"}, set((item.get("attributes") or {}).get("properties") or {})
+
+
 def _schema_keys() -> Dict[str, Tuple[Set[str], Set[str]]]:
     """Allowed top-level and `attributes` keys per entity list, read from the schema."""
     props = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"]
@@ -561,6 +635,34 @@ def _schema_keys() -> Dict[str, Tuple[Set[str], Set[str]]]:
     acceptance = props["requirements"]["items"]["properties"]["acceptance"]["items"]["properties"]
     out["acceptance"] = (set(acceptance), set())
     return out
+
+
+GWT_RE = re.compile(r"^\s*given\b[\s:]*(?P<given>.+?)[,;]?\s+when\b[\s:]*(?P<when>.+?)[,;]?\s+then\b[\s:]*(?P<then>.+?)\s*$",
+                    re.I | re.S)
+
+
+GWT_COMMA_RE = re.compile(r"^\s*given\b[\s:]*(?P<given>.+?),\s*when\b[\s:]*(?P<when>.+?),\s*then\b[\s:]*(?P<then>.+?)\s*$",
+                          re.I | re.S)
+
+
+def normalize_acceptance(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Split acceptance scenarios written as one sentence ("Given …, when …, then …") into {given, when, then}.
+    A string that does not follow the form is left for the schema to reject."""
+    def fix(items: Any) -> Any:
+        if not isinstance(items, list):
+            return items
+        out = []
+        for ac in items:
+            m = (GWT_COMMA_RE.match(ac) or GWT_RE.match(ac)) if isinstance(ac, str) else None
+            out.append({k: m.group(k).strip() for k in ("given", "when", "then")} if m else ac)
+        return out
+    for r in doc.get("requirements") or []:
+        if isinstance(r, dict) and "acceptance" in r:
+            r["acceptance"] = fix(r["acceptance"])
+    for reqs in ((doc.get("append") or {}).get("requirements") or {}).values() if isinstance(doc.get("append"), dict) else []:
+        if isinstance(reqs, dict) and "acceptance" in reqs:
+            reqs["acceptance"] = fix(reqs["acceptance"])
+    return doc
 
 
 def unknown_key_errors(doc: Dict[str, Any], where: str = "", existing: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -738,6 +840,7 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
         for t in (m.get("attributes") or {}).get("threats") or []:
             mits_by_threat.setdefault(t, []).append(m["id"])
     decisions_by_threat = {d.get("threat"): d for d in view.get("decisions") or []}
+    mit_kinds = {m.get("id"): (m.get("attributes") or {}).get("kind") for m in view.get("mitigations") or []}
     reqs_by_mit: Dict[str, List[str]] = {}
     for r in view.get("requirements") or []:
         for m in r.get("mitigations") or []:
@@ -765,6 +868,11 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
                                     f"Stated severity '{stated}' differs from matrix result '{computed}'",
                                     "Adjust likelihood/impact or add severity_override.reason"))
         effective = override.get("level") or stated or computed
+        tm = [mit_kinds.get(m) for m in mits_by_threat.get(tid) or []]
+        if tm and all(k == "deterrent" for k in tm) and tid not in decisions_by_threat:
+            findings.append(Finding("C3", "medium", f"{loc}#{tid}",
+                                    f"Threat '{tid}' ({effective}) is mitigated only by deterrents, which neither prevent nor detect it",
+                                    "Add a preventive or detective mitigation, or record a decision"))
         if not mits_by_threat.get(tid) and tid not in decisions_by_threat:
             sev = "critical" if SEVERITY_ORDER.get(effective, 0) >= 2 or at.get("constitution") else "high"
             findings.append(Finding("C3", sev, f"{loc}#{tid}",
@@ -780,8 +888,10 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
                                     f"Mitigation '{m['id']}' has no security requirement",
                                     "Derive an SR-### with acceptance criteria"))
 
-    # C5 requirements without task; C6 without verification
+    # C5 requirements without task; C6 without verification (HIGH only once converge has run for the feature)
     tasks = parse_tasks(paths.tasks)
+    converged_once = bool(model.get("verification")) or bool(
+        paths.security and (paths.security / "convergence-report.json").exists())
     verifications: Dict[str, List[Dict[str, Any]]] = {}
     for v in view.get("verification") or []:
         verifications.setdefault(v.get("requirement"), []).append(v)
@@ -792,13 +902,21 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
         linked_threats = [t for m in r.get("mitigations") or [] for t in (mit_index.get(m, {}).get("attributes") or {}).get("threats") or []]
         worst = max((SEVERITY_ORDER.get(threat_sev.get(t, "low"), 0) for t in linked_threats), default=0)
         if paths.tasks and paths.tasks.exists() and not tasks_for_requirement(tasks, r):
-            findings.append(Finding("C5", "high", f"{loc}#{rid}", f"Requirement '{rid}' has no task in tasks.md",
-                                    f"Add a task tagged [{rid}] or list task ids under requirements[].tasks"))
+            untagged = [t for t in tasks if rid in t["mentions"] and not t["srs"]]  # tagged for another SR: a cross-reference
+            if untagged:
+                where = ", ".join(f"tasks.md:{t['line']} ({t['id']})" for t in untagged)
+                findings.append(Finding("C5", "medium", f"{loc}#{rid}", f"Requirement '{rid}' appears untagged in {where}",
+                                        f"Write the tag `[{rid}]` in the task; a prose mention does not link it"))
+            else:
+                findings.append(Finding("C5", "high", f"{loc}#{rid}", f"Requirement '{rid}' has no task in tasks.md",
+                                        f"Add a task tagged [{rid}] or list task ids under requirements[].tasks"))
         if not verifications.get(rid):
             # Phase-aware: unverified is only urgent once implementation claims to be done.
             rtasks = tasks_for_requirement(tasks, r)
             if rtasks and all(t["done"] for t in rtasks):
-                sev, note = ("high" if worst >= 2 else "medium"), "all tasks are done but nothing verifies it"
+                sev, note = ("high" if worst >= 2 and converged_once else "medium"), "all tasks are done but nothing verifies it"
+                if worst >= 2 and not converged_once:
+                    note += "; HIGH once converge has run"
             elif rtasks and any(t["done"] for t in rtasks):
                 sev, note = "medium", "implementation in progress"
             else:
@@ -845,12 +963,14 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
                                     "Add it as an asset or component, or note why it is out of scope"))
 
     # C9 drift
-    recorded = {k: v.get("sha256") for k, v in recorded_sources(model).items()}
+    records = recorded_sources(model)
+    recorded = {k: v.get("sha256") for k, v in records.items()}
     for src in sources_for(paths):
         if recorded.get(src["path"]) and recorded[src["path"]] != src["sha256"]:
-            findings.append(Finding("C9", "medium", src["path"], f"{src['path']} changed since the model was generated",
-                                    "Re-run the model command to refresh the threat model; if you reviewed the edit and it "
-                                    "changes no asset, flow, surface, or trust boundary, run `threatspec.sh rehash`"))
+            changes = section_changes(records[src["path"]], src)
+            what = f": {', '.join(changes)}" if changes else ""
+            findings.append(Finding("C9", "medium", src["path"], f"{src['path']} changed since the model was generated{what}",
+                                    drift_advice(src["path"], changes, feature_label(paths.repo, paths.feature))))
         elif not recorded.get(src["path"]):
             findings.append(Finding("C9", "low", src["path"], f"{src['path']} was not hashed when the model was generated",
                                     "Re-run the model command"))
@@ -888,6 +1008,8 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
                                     f"Technique '{tech}' is {disp.get('disposition')} but threat "
                                     f"{', '.join(f'`{t}`' for t in sorted(threatened[tech]))} uses it",
                                     "Remove the disposition, or retire the threat if the technique does not apply"))
+
+    findings += bare_shared_ids(paths, cfg, [r["id"] for r in model.get("requirements") or []])
 
     findings = aggregate_c6(findings, loc)
     findings.sort(key=lambda f: (-SEVERITY_ORDER.get(f.severity, 0), f.check, f.location))
@@ -989,15 +1111,19 @@ def report_sarif(findings: List[Finding], paths: Paths) -> str:
         uri = f.location.split("#", 1)[0]
         if paths.feature:
             uri = (paths.feature / uri).relative_to(paths.repo).as_posix() if (paths.feature / uri).exists() else uri
+        physical: Dict[str, Any] = {"artifactLocation": {"uri": uri.replace(os.sep, "/")}}
+        line = re.fullmatch(r"L(\d+)", f.location.split("#", 1)[1]) if "#" in f.location else None
+        if line:
+            physical["region"] = {"startLine": int(line.group(1))}
         results.append({
             "ruleId": f.check, "level": level.get(f.severity, "warning"),
             "message": {"text": f"{f.summary}. {f.recommendation}"},
-            "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri.replace(os.sep, "/")}}}],
+            "locations": [{"physicalLocation": physical}],
             "properties": {"severity": f.severity, "fragment": f.location.split("#", 1)[1] if "#" in f.location else ""},
         })
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
-        "runs": [{"tool": {"driver": {"name": "threatspec", "version": "0.3.2",
+        "runs": [{"tool": {"driver": {"name": "threatspec", "version": "0.4.0",
                                        "informationUri": "https://github.com/hupe1980/spec-kit-threatspec",
                                        "rules": list(rules.values())}},
                   "results": results}],
@@ -1011,6 +1137,7 @@ CHECK_NAMES = {
     "C7": "Incomplete or expired decision", "C8": "Spec entity missing from model", "C9": "Source drift",
     "C10": "Severity inconsistent with matrix", "C11": "Not-applicable disposition with surface present",
     "C12": "Threat needs clarification", "C13": "Technique both dispositioned and threatened",
+    "C14": "Bare SR id in source shared by several features",
 }
 
 
@@ -1122,7 +1249,7 @@ def apply_patch(existing: Dict[str, Any], patch: Dict[str, Any]) -> Tuple[Dict[s
     Returns (incoming, removed ids, errors).
     """
     errors: List[str] = []
-    known = set(ENTITY_LISTS) | {"otmVersion", "project", "threatspec", "representations", "remove"}
+    known = set(ENTITY_LISTS) | {"otmVersion", "project", "threatspec", "representations", "remove", "append"}
     for key in patch:
         if key not in known:
             errors.append(f"patch: unknown top-level key '{key}'")
@@ -1151,6 +1278,39 @@ def apply_patch(existing: Dict[str, Any], patch: Dict[str, Any]) -> Tuple[Dict[s
                 continue
             current[entry["id"]] = merge_patch(current.get(entry["id"]), entry)
         out[key] = list(current.values())
+
+    # append: {<list>: {<id>: {<field>: [items]}}} adds items to an entry's list without restating it
+    append = patch.get("append") or {}
+    if not isinstance(append, dict):
+        errors.append("patch: append must map an entity list to {id: {field: [items]}}")
+        append = {}
+    for key, by_id in append.items():
+        if key not in ENTITY_LISTS or key in HISTORY_LISTS or not isinstance(by_id, dict):
+            errors.append(f"patch: append.{key} is not an entity list that can be appended to")
+            continue
+        current = index_by_id(out.get(key))
+        for eid, fields in by_id.items():
+            if eid not in current:
+                errors.append(f"patch: append.{key}.{eid} matches nothing in the model")
+                continue
+            if not isinstance(fields, dict):
+                errors.append(f"patch: append.{key}.{eid} must map fields to lists")
+                continue
+            top, attrs = _entity_fields(key)
+            for field, items in fields.items():
+                entry = current[eid]
+                if field in top or (field in entry and field not in attrs):
+                    target = entry
+                elif field in attrs or field in (entry.get("attributes") or {}):
+                    target = entry.setdefault("attributes", {})
+                else:
+                    errors.append(f"patch: append.{key}.{eid}.{field} is not a field of {key}")
+                    continue
+                have = target.get(field, [])
+                if not isinstance(have, list) or not isinstance(items, list):
+                    errors.append(f"patch: append.{key}.{eid}.{field}: both sides must be lists")
+                    continue
+                target[field] = have + [i for i in items if i not in have]
 
     ts = out.setdefault("threatspec", {})
     pts = patch.get("threatspec") or {}
@@ -1212,7 +1372,7 @@ def merge_models(existing: Dict[str, Any], incoming: Dict[str, Any], paths: Path
     `record_sources` false the recorded spec.md/plan.md hashes are kept, so the merge acknowledges no drift."""
     removed = set(removed)
     notes = notes if notes is not None else []
-    stats = {"added": 0, "updated": 0, "retired": 0, "kept": 0, "removed": 0}
+    stats: Dict[str, Any] = {"added": 0, "updated": 0, "retired": 0, "kept": 0, "removed": 0}
     result = copy.deepcopy(incoming)
     result["otmVersion"] = existing.get("otmVersion") or incoming.get("otmVersion") or "0.2.0"
     result["project"] = deep_update(copy.deepcopy(existing.get("project") or {}), incoming.get("project") or {})
@@ -1312,13 +1472,27 @@ def merge_models(existing: Dict[str, Any], incoming: Dict[str, Any], paths: Path
     newly_retired = {t["id"] for t in result.get("threats") or []
                      if (t.get("attributes") or {}).get("status") == "retired"
                      and ((old_threats.get(t["id"]) or {}).get("attributes") or {}).get("status") != "retired"}
-    for key in ENTITY_LISTS:
-        old, new = index_by_id(existing.get(key)), index_by_id(result.get(key))
-        stats["added"] += len(set(new) - set(old))
-        stats["removed"] += len(set(old) - set(new))
+    sections: Dict[str, Dict[str, int]] = {}
+
+    def count(section: str, old: Dict[Any, Any], new: Dict[Any, Any], retired: Set[str] = frozenset()) -> None:
+        c = {"added": len(set(new) - set(old)), "removed": len(set(old) - set(new)), "updated": 0, "kept": 0,
+             "retired": len(retired & set(new))}
         for i in set(old) & set(new):
-            if i not in newly_retired:
-                stats["updated" if new[i] != old[i] else "kept"] += 1
+            if i not in retired:
+                c["updated" if new[i] != old[i] else "kept"] += 1
+        for k in ("added", "removed", "updated", "kept"):
+            stats[k] += c[k]
+        if any(c[k] for k in ("added", "removed", "updated", "retired")):
+            sections[section] = {k: v for k, v in c.items() if v}
+
+    for key in ENTITY_LISTS:
+        count(key, index_by_id(existing.get(key)), index_by_id(result.get(key)), newly_retired if key == "threats" else set())
+    for key, field in (("actors", "id"), ("dispositions", "technique"), ("exclusions", "entity")):
+        def keyed(m: Dict[str, Any]) -> Dict[Any, Any]:
+            return {i.get(field): i for i in (m.get("threatspec") or {}).get(key) or [] if isinstance(i, dict)}
+        count(f"threatspec.{key}", keyed(existing), keyed(result))
+    count("threatspec.surfaces", {x: x for x in ts_old.get("surfaces") or []}, {x: x for x in ts_new.get("surfaces") or []})
+    stats["sections"] = sections  # type: ignore[assignment]
     return result, stats
 
 
@@ -1342,7 +1516,8 @@ def profile_catalog(names: Sequence[str]) -> List[Dict[str, Any]]:
             "techniques": [{"id": t["id"], "name": t.get("name"), "category": t.get("category"),
                             "applies_to": t.get("applies_to") or [], "surfaces": t.get("surfaces") or [],
                             "cwes": t.get("cwes") or [], "mappings": t.get("mappings") or {},
-                            "mitigations": t.get("mitigations") or []} for t in prof.get("techniques") or []],
+                            "mitigations": t.get("mitigations") or [], "hints": t.get("hints") or []}
+                           for t in prof.get("techniques") or []],
             "mitigation_patterns": prof.get("mitigation_patterns") or [],
         })
     return out
@@ -1368,6 +1543,10 @@ def catalog_md(catalog: List[Dict[str, Any]]) -> str:
             L.append(f"| `{t['id']}` | {md_escape(t['name'])} | {t['category']} | {', '.join(t['applies_to']) or '—'} | "
                      f"{', '.join(t['surfaces']) or '— (always)'} | {', '.join(t['cwes']) or '—'} | {maps} | "
                      f"{', '.join(t['mitigations']) or '—'} |")
+        hinted = [t for t in c["techniques"] if t["hints"]]
+        if hinted:
+            L += ["", "### Check hints", ""]
+            L += [f"- `{t['id']}`: {h}" for t in hinted for h in t["hints"]]
         L += ["", "### Mitigation patterns", "", "| Id | Name | Kind |", "|---|---|---|"]
         L += [f"| `{m['id']}` | {md_escape(m.get('name'))} | {m.get('kind', '')} |" for m in c["mitigation_patterns"]]
         L.append("")
@@ -1581,6 +1760,7 @@ def upsert_sr_block(spec_path: Path, block: str) -> str:
 
 # --------------------------------------------------------------------------- converge
 
+DEFAULT_TEST_DIRS = ["tests", "test", "spec", "__tests__", "fuzz", "benches"]
 EVIDENCE_SKIP_DIRS = {"__pycache__", "node_modules", "dist", "build", "target", "vendor", "coverage"}
 EVIDENCE_SKIP_SUFFIXES = {".pyc", ".pyo", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".bin", ".so", ".dylib", ".dll",
                           ".zip", ".gz", ".tar", ".class", ".jar", ".wasm", ".lock"}
@@ -1728,12 +1908,41 @@ def marker_owners(content: str, pat: "re.Pattern[str]", number: str, aliases: Di
     return named, bare, inferred
 
 
+TEST_SOURCE_SUFFIXES = {".py", ".rs", ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".java", ".kt", ".kts", ".rb",
+                        ".cs", ".fs", ".cpp", ".cc", ".c", ".h", ".swift", ".php", ".scala", ".ex", ".exs", ".sh",
+                        ".feature", ".robot"}
+PATH_TOKEN_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.\w+)(?:::[\w.\[\]-]+)?")
+
+
+def named_evidence(repo: Path, req: Dict[str, Any], tasks: List[Dict[str, Any]], cfg: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Paths a feature names as a requirement's evidence: its `evidence:` list, and test paths in the text of
+    the tasks linked to it (`tests/a_test.py`, backticked or not). Path → how it was named."""
+    test_dirs = set((cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS)
+    out: Dict[str, List[str]] = {}
+
+    def inside(path: str) -> bool:
+        return ".." not in Path(path).parts and (repo / path).resolve().is_relative_to(repo.resolve())
+
+    for e in req.get("evidence") or []:
+        path = evidence_path(e)
+        if inside(path):
+            out.setdefault(path, []).append("requirement evidence")
+    for t in tasks_for_requirement(tasks, req):
+        for m in PATH_TOKEN_RE.finditer(t["text"].replace("\\", "/")):
+            path = evidence_path(m.group(1))
+            parts = Path(path).parts
+            if parts and parts[0] in test_dirs and Path(path).suffix.lower() in TEST_SOURCE_SUFFIXES and inside(path):
+                out.setdefault(path, []).append(f"task {t['id']}")
+    return out
+
+
 def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[str],
-                  feature: Optional[str] = None, other_features: Sequence[str] = ()) -> Dict[str, Any]:
+                  feature: Optional[str] = None, other_features: Sequence[str] = (),
+                  named_paths: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
     """Test files that mention `rid`. A qualified marker (`rag-assistant/SR-001`, `test_rag_assistant_sr_001`)
     counts only for the feature it names. A bare marker (`SR-001`) counts only while no other feature defines the
     same id; otherwise the file is listed under `ambiguous_test_files` and is not evidence until it is qualified."""
-    dirs = (cfg.get("verification") or {}).get("test_dirs") or ["tests", "test", "spec", "__tests__"]
+    dirs = (cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS
     markers = evidence_markers(cfg)
     hits: List[str] = []
     inferred_hits: List[Dict[str, Any]] = []
@@ -1771,12 +1980,70 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
                 hits.append(rel)
             elif named:
                 foreign.append({"path": rel, "features": sorted(named)})
+    # A path the feature itself names counts for it, unless its markers name only another feature.
+    named_paths = named_paths or {}
+    present = {p for p in named_paths if (repo / p).is_file()}
+    present -= {a["path"] for a in foreign}
+    hits = sorted(set(hits) | present)
+    ambiguous = [a for a in ambiguous if a["path"] not in present]
+    inferred_hits = [a for a in inferred_hits if a["path"] not in present]
     tp = [{"path": t, "exists": (repo / t).exists()} for t in touchpoints]
-    out = {"test_files": sorted(hits), "ambiguous_test_files": sorted(ambiguous, key=lambda a: a["path"]),
+    out = {"test_files": hits, "ambiguous_test_files": sorted(ambiguous, key=lambda a: a["path"]),
            "other_feature_test_files": sorted(foreign, key=lambda a: a["path"]),
-           "inferred_test_files": sorted(inferred_hits, key=lambda a: a["path"]), "touchpoints": tp}
+           "inferred_test_files": sorted(inferred_hits, key=lambda a: a["path"]), "touchpoints": tp,
+           "named": [{"path": p, "by": by, "exists": p in present} for p, by in sorted(named_paths.items())]}
     if feature:
         out["marker"] = feature_marker(repo, feature, rid) if markers else None
+    return out
+
+
+DOC_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc"}
+
+
+def bare_shared_ids(paths: Paths, cfg: Dict[str, Any], rids: List[str]) -> List[Finding]:
+    """C14: a bare SR id in non-test source while several features define it. Scanned only when this feature has
+    such an id; tests, docs, specs/, and .specify/ are skipped."""
+    if not paths.feature:
+        return []
+    index = requirement_index(paths.repo)
+    shared = {r: [f for f in index.get(r, []) if f != paths.feature.name] for r in rids}
+    shared = {r: others for r, others in shared.items() if others}
+    if not shared:
+        return []
+    test_dirs = set((cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS)
+    aliases = feature_alias_map(paths.repo, paths.feature.name)
+    pat = marker_pattern(["SR-"])
+    out: List[Finding] = []
+    for f in evidence_files(paths.repo, paths.repo):
+        rel = f.relative_to(paths.repo)
+        parts = rel.parts
+        if (parts[0] in ("specs", ".specify") or any(p in test_dirs for p in parts[:-1])
+                or any(p in EVIDENCE_SKIP_DIRS or p.startswith(".") for p in parts[:-1])
+                or f.suffix.lower() in DOC_SUFFIXES | EVIDENCE_SKIP_SUFFIXES or not f.is_file()
+                or f.stat().st_size > 1_000_000):
+            continue
+        try:
+            content = f.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if not re.search(r"sr[-_]?\d", content, re.I):
+            continue
+        hits = []
+        for rid, others in sorted(shared.items()):
+            _, bare, _ = marker_owners(content, pat, rid.split("-", 1)[1], aliases, {paths.feature.name, *others})
+            if bare:
+                number = rid.split("-", 1)[1]
+                m = next((x for x in pat.finditer(content) if re.search(r"(\d+)$", x.group("id")).group(1) == number
+                          and not (x.group("q") and resolve_qualifier(x.group("q"), aliases))), None)
+                line = content.count("\n", 0, m.start("id")) + 1 if m else 1
+                hits.append((rid, others, line))
+        if hits:
+            first = min(h[2] for h in hits)
+            ids = ", ".join(h[0] for h in hits)
+            others = sorted({o for h in hits for o in h[1]})
+            out.append(Finding("C14", "low", f"{rel.as_posix()}#L{first}",
+                               f"Bare {ids} in {rel.as_posix()}:{first}; also defined by {', '.join(others)}",
+                               f"Qualify it as `{feature_marker(paths.repo, paths.feature.name, hits[0][0])}`"))
     return out
 
 
@@ -1797,6 +2064,8 @@ def converge_scan(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
         rt = tasks_for_requirement(tasks, r)
         items.append({
             "id": r["id"], "statement": r.get("statement"), "priority": r.get("priority", "P2"),
+            "method": r.get("method") or "test",
+            "records": records_for(paths, r["id"]),
             "acceptance": r.get("acceptance") or [], "mitigations": r.get("mitigations") or [],
             "tasks": [{"id": t["id"], "done": t["done"], "text": t["text"]} for t in rt],
             "all_tasks_done": bool(rt) and all(t["done"] for t in rt),
@@ -1804,7 +2073,8 @@ def converge_scan(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
             "evidence": find_evidence(paths.repo, r["id"], cfg, touch,
                                       feature=paths.feature.name if paths.feature else None,
                                       other_features=features_defining(paths.repo, r["id"], exclude=paths.feature,
-                                                                       index=sr_index)),
+                                                                       index=sr_index),
+                                      named_paths=named_evidence(paths.repo, r, tasks, cfg)),
         })
     findings, metrics = run_checks(paths, cfg)
     return {
@@ -1818,9 +2088,192 @@ def converge_scan(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
         "config": {"verification": cfg.get("verification") or {}, "enforcement": cfg.get("enforcement", "warn"),
                    "config_file": str(paths.repo / ".specify" / "extensions" / "threatspec" / "threatspec-config.yml")},
         "verdict_schema": {"requirement": "SR-###", "verdict": "verified | implemented-unverified | partial | missing",
-                            "method": "test | review | scan | manual | evidence", "evidence": "path::test or record",
+                            "method": "test | review | scan | ci | manual | evidence",
+                            "evidence": "path::test, or a security/records/ file for scan and ci",
                             "result": "pass | fail | partial | inconclusive", "justification": "one sentence"},
     }
+
+
+# --------------------------------------------------------------------------- records
+
+RECORDS_DIR = "records"
+MAX_RECORD_OUTPUT = 200_000
+
+
+def _tail(text: str, limit: int) -> Tuple[str, bool]:
+    return (text, False) if len(text) <= limit else (text[-limit:], True)
+
+
+def _option_value(argv: Sequence[str], *names: str) -> Optional[str]:
+    for i, a in enumerate(argv):
+        for n in names:
+            if a == n and i + 1 < len(argv):
+                return argv[i + 1]
+            if a.startswith(n + "="):
+                return a.split("=", 1)[1]
+    return None
+
+
+def adapt_cargo_mutants(cwd: Path, argv: Sequence[str], exit_code: int, stdout: str, stderr: str,
+                        started: float = 0.0) -> Dict[str, Any]:
+    """Summarise `mutants.out/outcomes.json`. cargo-mutants exits 0 when every mutant is caught, 2 when some are
+    missed, 3 on timeouts (also when some were missed), 4 when the baseline fails. Fails closed: no outcomes
+    written by this run (missing, unreadable, or older than the run, as after `--list`) is not a pass."""
+    base = cwd / (_option_value(argv, "--dir", "-d") or ".")
+    out_dir = _option_value(argv, "--output", "-o")
+    path = (base / out_dir if out_dir else base) / "mutants.out" / "outcomes.json"
+    summary: Dict[str, Any] = {"outcomes_file": str(path.relative_to(cwd)) if path.is_relative_to(cwd) else str(path)}
+    try:
+        if path.stat().st_mtime < started:
+            raise ValueError("stale")
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        summary["error"] = ("outcomes.json predates this run" if str(exc) == "stale"
+                            else f"cannot read outcomes.json ({exc.__class__.__name__})")
+        return {"passed": False, "summary": summary}
+    for k in ("total_mutants", "caught", "missed", "timeout", "unviable"):
+        if isinstance(data.get(k), int):
+            summary[k] = data[k]
+    missed = []
+    for o in data.get("outcomes") or []:
+        sc = o.get("scenario")
+        if o.get("summary") == "MissedMutant" and isinstance(sc, dict) and isinstance(sc.get("Mutant"), dict):
+            m = sc["Mutant"]
+            line = ((m.get("span") or {}).get("start") or {}).get("line", m.get("line"))
+            fn = (m.get("function") or {}).get("function_name") if isinstance(m.get("function"), dict) else m.get("function")
+            missed.append(f"{m.get('file')}:{line} {fn or ''} → {m.get('replacement', '')}".strip())
+        if sc == "Baseline" and o.get("summary") != "Success":
+            summary["baseline"] = o.get("summary")
+    if missed:
+        summary["missed_mutants"] = missed[:50]
+    passed = exit_code == 0 and not summary.get("missed") and not summary.get("timeout") and "baseline" not in summary
+    return {"passed": passed, "summary": summary}
+
+
+def adapt_cargo_deny(cwd: Path, argv: Sequence[str], exit_code: int, stdout: str, stderr: str,
+                     started: float = 0.0) -> Dict[str, Any]:
+    """Summarise `cargo deny --format json check`: one JSON object per stderr line; the exit code is a bitmask of
+    the checks with errors (advisories 1, bans 2, licenses 4, sources 8)."""
+    advisories, codes, counts = set(), {}, {}
+    seen_json = False
+    for line in stderr.splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        seen_json = True
+        fields = obj.get("fields") or {}
+        if obj.get("type") == "diagnostic":
+            sev = fields.get("severity")
+            counts[sev] = counts.get(sev, 0) + 1
+            if fields.get("code"):
+                codes[fields["code"]] = codes.get(fields["code"], 0) + 1
+            if isinstance(fields.get("advisory"), dict) and fields["advisory"].get("id"):
+                advisories.add(fields["advisory"]["id"])
+        elif obj.get("type") == "summary":
+            counts["summary"] = fields
+    summary: Dict[str, Any] = {"failed_checks": [n for bit, n in ((1, "advisories"), (2, "bans"), (4, "licenses"),
+                                                                  (8, "sources")) if exit_code > 0 and exit_code & bit]}
+    if seen_json:
+        summary.update({"advisories": sorted(advisories), "codes": codes, "diagnostics": counts})
+    else:
+        summary["note"] = "no JSON diagnostics; run `cargo deny --format json check` for advisory ids"
+    return {"passed": exit_code == 0, "summary": summary}
+
+
+ADAPTERS = {"cargo-mutants": adapt_cargo_mutants, "cargo-deny": adapt_cargo_deny}
+
+
+def pick_adapter(name: str, argv: Sequence[str]) -> Optional[str]:
+    if name != "auto":
+        return None if name == "none" else name
+    words = {a.lower() for a in argv}
+    if "mutants" in words or any(a.endswith("cargo-mutants") for a in words):
+        return "cargo-mutants"
+    if "deny" in words or any(a.endswith("cargo-deny") for a in words):
+        return "cargo-deny"
+    return None
+
+
+def read_record(repo: Path, rel: str, records_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """A record file, only if it lies in `records_dir` (this feature's `security/records/`)."""
+    p = (repo / rel).resolve()
+    if records_dir is not None and not p.is_relative_to(records_dir.resolve()):
+        return None
+    if p.suffix != ".json" or not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def records_for(paths: Paths, rid: str) -> List[Dict[str, Any]]:
+    """Recorded runs for a requirement, newest first, with whether each was taken at the current commit."""
+    if not paths.security or not (paths.security / RECORDS_DIR).is_dir():
+        return []
+    head = git(["rev-parse", "--short", "HEAD"], paths.repo)
+    out = []
+    for f in sorted((paths.security / RECORDS_DIR).glob(f"{rid}-*.json"), reverse=True):
+        rel = f.relative_to(paths.repo).as_posix()
+        rec = read_record(paths.repo, rel, paths.security / RECORDS_DIR) or {}
+        if rec.get("requirement") != rid:
+            continue
+        out.append({"path": rel, "kind": rec.get("kind"), "passed": rec.get("passed"), "exit_code": rec.get("exit_code"),
+                    "commit": rec.get("commit"), "current": bool(head and rec.get("commit") == head and not rec.get("dirty")),
+                    "recorded_at": rec.get("recorded_at"), "command": rec.get("command"), "ci_url": rec.get("ci_url"),
+                    "adapter": rec.get("adapter"), "summary": rec.get("summary")})
+    return out
+
+
+def run_record(paths: Paths, rid: str, argv: Sequence[str], adapter: str = "auto", ci_url: Optional[str] = None,
+               result: Optional[str] = None, keep_output: bool = True, timeout: Optional[float] = None) -> Tuple[Path, Dict[str, Any]]:
+    """Run `argv` once in the repository root (or record a CI run) and store the outcome as evidence."""
+    if not argv and not ci_url:
+        raise SystemExit("threatspec: record needs a command after `--`, or --ci-url")
+    if ci_url and not argv and result not in ("pass", "fail"):
+        raise SystemExit("threatspec: a CI record needs --result pass|fail (what the run at --ci-url concluded)")
+    stamp = now_iso()
+    rec: Dict[str, Any] = {"requirement": rid, "kind": "command" if argv else "ci", "recorded_at": stamp,
+                           "commit": git(["rev-parse", "--short", "HEAD"], paths.repo),
+                           "dirty": bool(git(["status", "--porcelain", "--untracked-files=no"], paths.repo))}
+    if ci_url:
+        rec["ci_url"] = ci_url
+    if argv:
+        start = _dt.datetime.now(_dt.timezone.utc)
+        started = start.timestamp() - 1  # filesystem mtime granularity
+        try:
+            proc = subprocess.run(list(argv), cwd=str(paths.repo), capture_output=True, text=True,
+                                  errors="replace", timeout=timeout)
+            code, so, se = proc.returncode, proc.stdout, proc.stderr
+        except FileNotFoundError:
+            raise SystemExit(f"threatspec: command not found: {argv[0]}") from None
+        except subprocess.TimeoutExpired as exc:
+            def text(b: Any) -> str:
+                return b.decode(errors="replace") if isinstance(b, bytes) else (b or "")
+            code, so, se = 124, text(exc.stdout), text(exc.stderr) + f"\n[threatspec: timed out after {timeout}s]"
+        rec.update({"command": list(argv), "exit_code": code,
+                    "duration_s": round((_dt.datetime.now(_dt.timezone.utc) - start).total_seconds(), 3)})
+        name = pick_adapter(adapter, argv)
+        if name and name not in ADAPTERS:
+            raise SystemExit(f"threatspec: unknown adapter {name} (available: {', '.join(ADAPTERS)}, none, auto)")
+        verdict = ADAPTERS[name](paths.repo, argv, code, so, se, started) if name else {"passed": code == 0, "summary": {}}
+        rec.update({"adapter": name, "passed": bool(verdict["passed"]) and (result != "fail"), "summary": verdict["summary"]})
+        if keep_output:
+            rec["stdout"], rec["stdout_truncated"] = _tail(so, MAX_RECORD_OUTPUT)
+            rec["stderr"], rec["stderr_truncated"] = _tail(se, MAX_RECORD_OUTPUT)
+    else:
+        rec["passed"] = result == "pass"
+    out = paths.security / RECORDS_DIR / f"{rid}-{stamp.replace(':', '').replace('-', '')}.json"
+    n = 2
+    while out.exists():
+        out = out.with_name(f"{rid}-{stamp.replace(':', '').replace('-', '')}-{n}.json")
+        n += 1
+    write_text(out, json.dumps(rec, indent=2) + "\n")
+    return out, rec
 
 
 def open_convergence_tasks(tasks_text: str) -> Dict[str, List[str]]:
@@ -1918,6 +2371,18 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
         verdict = v.get("verdict")
         if verdict not in ("verified", "implemented-unverified", "partial", "missing"):
             raise SystemExit(f"threatspec: invalid verdict '{verdict}' for {rid}")
+        if verdict == "verified" and (reqs[rid].get("method") in ("scan", "ci")) and paths.security:
+            rec = read_record(paths.repo, evidence_path(v.get("evidence")), paths.security / RECORDS_DIR)
+            need = reqs[rid]["method"]
+            if (not rec or rec.get("requirement") != rid or not rec.get("passed")
+                    or (need == "ci" and (rec.get("kind") != "ci" or not rec.get("ci_url")))):
+                raise SystemExit(f"threatspec: {rid} (method: {need}) is verified only by a passing record of it under "
+                                 f"security/records/; run `threatspec.sh record --requirement {rid} "
+                                 + ("--ci-url <run-url> --result pass`" if need == "ci" else "-- <command>`") + " and cite the file")
+            head = git(["rev-parse", "--short", "HEAD"], paths.repo)
+            if head and (rec.get("commit") != head or rec.get("dirty")):
+                print(f"note: {rid}'s record was taken at {rec.get('commit')}{' on a dirty tree' if rec.get('dirty') else ''}, "
+                      f"not at {head}", file=sys.stderr)
         if v.get("result") and (v["result"] == "pass") != (verdict == "verified"):
             raise SystemExit(f"threatspec: {rid}: result '{v['result']}' contradicts verdict '{verdict}' "
                              "(only a verified requirement passes; omit `result` to derive it)")
@@ -1926,7 +2391,8 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
         if verdict == "verified" and paths.feature is not None:
             cited = evidence_path(v.get("evidence"))
             ev = find_evidence(paths.repo, rid, cfg, [], feature=paths.feature.name,
-                               other_features=features_defining(paths.repo, rid, exclude=paths.feature))
+                               other_features=features_defining(paths.repo, rid, exclude=paths.feature),
+                               named_paths=named_evidence(paths.repo, reqs[rid], parse_tasks(paths.tasks), cfg))
             clash = next((a for a in ev["ambiguous_test_files"] if a["path"] == cited), None)
             if clash:
                 raise SystemExit(f"threatspec: {rid} cannot be 'verified' by {cited}: its bare {rid} marker is also "
@@ -2022,12 +2488,20 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
             v = results[rid]
             req = reqs[rid]
             touch = sorted({p for m in req.get("mitigations") or [] for p in (index_by_id(mits).get(m, {}).get("attributes") or {}).get("touchpoints") or []})
-            what = {"missing": "Implement", "partial": "Complete", "implemented-unverified": "Add a test for"}.get(v.get("verdict"), "Address")
+            method = req.get("method") or "test"
+            proof = {"ci": "Run CI and record it for", "scan": "Run the check and record it for"}.get(method, "Add a test for")
+            what = {"missing": "Implement", "partial": "Complete", "implemented-unverified": proof}.get(v.get("verdict"), "Address")
             where = f" — touchpoints: {', '.join(touch)}" if touch else ""
             why = f"; {v.get('justification')}" if v.get("justification") else ""
             statement = str(req.get("statement", "")).rstrip(".")
-            mark = (f"; mark its test `{feature_marker(paths.repo, paths.feature.name, rid)}`"
-                    if paths.feature and evidence_markers(cfg) else "")
+            if method == "ci":
+                mark = f"; `threatspec.sh record --requirement {rid} --ci-url <run-url> --result pass`"
+            elif method == "scan":
+                mark = f"; `threatspec.sh record --requirement {rid} -- <command>`"
+            elif paths.feature and evidence_markers(cfg):
+                mark = f"; mark its test `{feature_marker(paths.repo, paths.feature.name, rid)}`"
+            else:
+                mark = "; name the test path in this task" + (f" and cover it in {touch[0]}" if touch else "")
             lines.append(f"- [ ] T{tid:03d} [{rid}] {what} {rid} ({statement}){where}{mark} [converge: {v.get('verdict')}{why}]")
             appended.append(f"T{tid:03d}")
             tid += 1
@@ -2164,12 +2638,15 @@ def cmd_merge(args: argparse.Namespace) -> int:
     if not p.feature:
         raise SystemExit("threatspec: no feature directory found; pass --feature-dir")
     cfg = load_config(p.repo)
-    incoming = load_model(Path(args.incoming))
+    incoming_path = Path(args.incoming) if args.incoming else p.security / (PATCH_FILE if args.patch else INCOMING_FILE)
+    if not incoming_path.exists():
+        raise SystemExit(f"threatspec: {incoming_path} not found")
+    incoming = normalize_acceptance(load_model(incoming_path))
     key_errors = unknown_key_errors(incoming, existing=load_model(p.model) if args.patch and p.model.exists() else None)
     if key_errors:
         for e in key_errors:
             print(f"ERROR: {e}", file=sys.stderr)
-        print(f"threatspec: {args.incoming} rejected, {len(key_errors)} unknown key(s); nothing was written. "
+        print(f"threatspec: {incoming_path} rejected, {len(key_errors)} unknown key(s); nothing was written. "
               "Write free text in block style and quote it.", file=sys.stderr)
         return 1
     removed: Set[str] = set()
@@ -2211,6 +2688,46 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fmt(args: argparse.Namespace) -> int:
+    """Normalise an agent-written incoming model, patch, or verdicts file: block style, quoted free text,
+    acceptance sentences split, unknown keys reported."""
+    if args.file:
+        target = Path(args.file)
+    else:
+        p = get_paths(args)
+        if not p.security:
+            raise SystemExit("threatspec: no feature directory found; pass a file or --feature-dir")
+        target = next((p.security / n for n in (PATCH_FILE, INCOMING_FILE) if (p.security / n).exists()), None)
+        if target is None:
+            raise SystemExit(f"threatspec: no {PATCH_FILE} or {INCOMING_FILE} under {p.security}")
+    original = target.read_text(encoding="utf-8")
+    doc = load_yaml(target)
+    if not isinstance(doc, (dict, list)):
+        raise SystemExit(f"threatspec: {target} is not a mapping or list")
+    if isinstance(doc, dict):
+        doc = normalize_acceptance(doc)
+        errors = unknown_key_errors(doc)
+        verdicts = doc.get("verdicts") if isinstance(doc.get("verdicts"), list) else None
+    else:
+        errors, verdicts = [], doc
+    for v in verdicts or []:
+        if isinstance(v, dict) and set(v) - VERDICT_KEYS:
+            errors.append(f"verdict {v.get('requirement')}: unknown key(s) {', '.join(sorted(set(v) - VERDICT_KEYS))}")
+    text = yaml.safe_dump(order_keys(doc, KEY_ORDER["root"]) if isinstance(doc, dict) else doc, sort_keys=False,
+                          allow_unicode=True, width=110, default_flow_style=False)
+    for e in errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    if text == original:
+        print(f"formatted: {target} (unchanged)")
+    elif args.check:
+        print(f"would reformat: {target}")
+        return 1
+    else:
+        write_text(target, text)
+        print(f"formatted: {target}")
+    return 1 if errors else 0
+
+
 def cmd_rehash(args: argparse.Namespace) -> int:
     """Re-record source hashes without touching the model: for edits that change no asset, flow, surface, or boundary."""
     p = get_paths(args)
@@ -2221,22 +2738,29 @@ def cmd_rehash(args: argparse.Namespace) -> int:
     recorded = {k: v.get("sha256") for k, v in recorded_sources(model).items()}
     current = sources_for(p)
     changed = []
+    records = recorded_sources(model)
     for s in current:
         state = "unchanged" if recorded.get(s["path"]) == s["sha256"] else ("changed" if recorded.get(s["path"]) else "new")
         if state != "unchanged":
             changed.append(s["path"])
-        print(f"{s['path']}: {state}")
+        sections = section_changes(records[s["path"]], s) if state == "changed" else None
+        print(f"{s['path']}: {state}" + (f" ({', '.join(sections)})" if sections else ""))
     for gone in sorted(set(recorded) - {s["path"] for s in current}):
         changed.append(gone)
         print(f"{gone}: removed")
-    if not changed:
+    untracked = [s["path"] for s in current if not isinstance((records.get(s["path"]) or {}).get("sections"), dict)]
+    if not changed and not untracked:
         print("rehash: hashes already current")
         return 0
+    if not changed:
+        print(f"rehash: recording section hashes for {', '.join(untracked)}")
     if args.dry_run:
         print("rehash: dry run, nothing written")
         return 0
     ts["sources"] = current
     write_text(p.model, dump_yaml(model))
+    if not changed:
+        return 0
     print(f"rehashed: {p.model} ({', '.join(changed)}). This records that the model still holds for the edited "
           "source; if the edit added an asset, flow, surface, or trust boundary, re-run the model command instead.")
     return 0
@@ -2338,6 +2862,26 @@ def baseline_promote(model: Dict[str, Any], baseline: Dict[str, Any], ids: Seque
     for e in reference_errors(baseline):
         errors.append(f"promote: the baseline would reference a feature entry ({e}); promote that entry too")
     return model, baseline, renames, errors
+
+
+def cmd_record(args: argparse.Namespace) -> int:
+    p = get_paths(args)
+    if not p.feature or not p.model.exists():
+        raise SystemExit("threatspec: threat-model.yaml not found; run the model command first")
+    reqs = index_by_id(load_model(p.model).get("requirements"))
+    if args.requirement not in reqs:
+        raise SystemExit(f"threatspec: {args.requirement} is not a requirement of {p.feature.name}")
+    argv = list(args.argv or [])
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    out, rec = run_record(p, args.requirement, argv, adapter=args.adapter, ci_url=args.ci_url, result=args.result,
+                          keep_output=not args.no_output, timeout=args.timeout)
+    state = "passed" if rec["passed"] else "failed"
+    detail = f" (exit {rec['exit_code']})" if "exit_code" in rec else ""
+    print(f"recorded: {out.relative_to(p.repo).as_posix()} — {args.requirement} {state}{detail}")
+    if rec.get("dirty"):
+        print("note: the work tree has uncommitted changes; the record names the commit it was taken on", file=sys.stderr)
+    return 0 if rec["passed"] else 1
 
 
 def cmd_baseline(args: argparse.Namespace) -> int:
@@ -2522,13 +3066,26 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init", help="Create an empty threat model"); s.add_argument("--project-id"); s.add_argument("--name")
     s.add_argument("--force", action="store_true"); s.set_defaults(fn=cmd_init)
     s = sub.add_parser("validate", help="Validate a model file (default: the feature's threat-model.yaml)"); s.add_argument("model", nargs="?"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_validate)
-    s = sub.add_parser("merge", help="Merge an incoming model into the feature model"); s.add_argument("--incoming", required=True)
+    s = sub.add_parser("merge", help="Merge an incoming model into the feature model")
+    s.add_argument("--incoming", help="Default: security/incoming-threat-model.yaml, with --patch security/incoming-threat-model.patch.yaml")
     s.add_argument("--patch", action="store_true", help="Incoming is a partial document keyed by id (RFC 7396 per entry, optional `remove:` list)")
     s.add_argument("--record-sources", action="store_true",
                    help="With --patch: re-record the spec.md/plan.md hashes (the patch accounts for their edits)")
     s.add_argument("--dry-run", action="store_true"); s.add_argument("--allow-invalid", action="store_true"); s.set_defaults(fn=cmd_merge)
+    s = sub.add_parser("fmt", help="Normalise an agent-written incoming, patch, or verdicts file (default: the feature's patch, else incoming)")
+    s.add_argument("file", nargs="?"); s.add_argument("--check", action="store_true", help="Exit 1 if the file would change")
+    s.set_defaults(fn=cmd_fmt)
     s = sub.add_parser("rehash", help="Re-record spec.md/plan.md hashes after an edit that left the model valid")
     s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_rehash)
+    s = sub.add_parser("record", help="Run a command once (or record a CI run) and store its outcome as evidence for a requirement")
+    s.add_argument("--requirement", required=True, help="SR-### of the feature")
+    s.add_argument("--adapter", default="auto", help="cargo-mutants | cargo-deny | none | auto (from the command)")
+    s.add_argument("--ci-url", help="URL of the CI run that proves the requirement")
+    s.add_argument("--result", choices=["pass", "fail"], help="Outcome of the CI run (required with --ci-url alone)")
+    s.add_argument("--no-output", action="store_true", help="Store exit code and summary, not stdout/stderr")
+    s.add_argument("--timeout", type=float, help="Seconds before the command is stopped (default: none)")
+    s.add_argument("argv", nargs=argparse.REMAINDER, help="-- <command> [args…]")
+    s.set_defaults(fn=cmd_record)
     s = sub.add_parser("baseline", help="Create the project baseline, or promote feature entries into it")
     bsub = s.add_subparsers(dest="action", required=True)
     b = bsub.add_parser("init", help="Write an empty project model at model.baseline", parents=[common])

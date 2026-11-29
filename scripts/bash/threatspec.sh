@@ -23,7 +23,7 @@ done
 
 # 2. uv with ephemeral dependencies (jsonschema enables full schema validation)
 if command -v uv >/dev/null 2>&1; then
-  run_with uv run --quiet --with pyyaml --with jsonschema python
+  run_with uv run --quiet --with 'pyyaml>=6,<7' --with 'jsonschema>=4,<5' python
 fi
 
 echo "threatspec: no Python runtime with PyYAML found. Install PyYAML (pip install pyyaml) or uv (https://docs.astral.sh/uv/)." >&2
