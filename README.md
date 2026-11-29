@@ -43,7 +43,7 @@ Asset ─▶ Threat ─▶ Mitigation ─▶ Security Requirement (SR-###)
 
 ```bash
 # From a release archive (the CLI asks you to confirm the untrusted URL)
-specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.0.zip
+specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.1.zip
 
 # Or register this repository's catalog once, then install by name
 specify extension catalog add https://raw.githubusercontent.com/hupe1980/spec-kit-threatspec/main/catalog.json --name threatspec --install-allowed
@@ -77,9 +77,9 @@ Requirements: Spec Kit ≥ 1.0.0, Python 3 with PyYAML (or [uv](https://docs.ast
 | C4 | Mitigation without `SR-###` | 🟠 HIGH |
 | C5 | `SR-###` without a task; untagged mention | 🟡 MEDIUM / 🟠 HIGH |
 | C6 | `SR-###` without verification (HIGH only after the first converge) | 🟢 LOW / 🟡 MEDIUM / 🟠 HIGH |
-| C7 | Decision missing owner, rationale, expiry, or expired | 🟠 HIGH |
-| C8 | Key entity in `spec.md` missing from the model | 🟡 MEDIUM |
-| C9 | `spec.md`/`plan.md` changed since the model was generated, with the changed sections | 🟡 MEDIUM |
+| C7 | Decision missing owner, rationale, expiry, or expired; window longer than `max_duration_days` | 🟡 MEDIUM / 🟠 HIGH |
+| C8 | Key entity in `spec.md` neither modeled nor listed in `threatspec.exclusions` | 🟡 MEDIUM |
+| C9 | `spec.md`/`plan.md` changed since the model was generated (names the sections), or never hashed | 🟢 LOW / 🟡 MEDIUM |
 | C10 | Severity differs from the matrix without an override reason | 🟢 LOW |
 | C11 | Technique marked not-applicable while its surfaces are present | 🟡 MEDIUM |
 | C12 | Threat marked needs-clarification | 🟡 MEDIUM |
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hupe1980/spec-kit-threatspec@v0.4.0
+      - uses: hupe1980/spec-kit-threatspec@v0.4.1
         with:
           feature-dir: specs/007-rag-assistant   # optional; resolved like the engine (feature.json, branch, …)
           strict: "false"
@@ -120,7 +120,7 @@ jobs:
 
 ## 🗂️ The model
 
-`threat-model.yaml` is a valid OTM document with ThreatSpec keys (`threatspec`, `requirements`, `verification`, `decisions`), validated by `schemas/threat-model.schema.json`. See `templates/threat-model.yaml` for the annotated skeleton and [the format reference](https://hupe1980.github.io/spec-kit-threatspec/docs/threat-model-format/) for the full spec.
+`threat-model.yaml` is a valid OTM document with ThreatSpec keys (`threatspec`, `requirements`, `verification`, `decisions`), validated by `schemas/threat-model.schema.json`. See `templates/threat-model.yaml` for the annotated skeleton, `templates/example-threat-model.yaml` for one entry of every kind, and [the format reference](https://hupe1980.github.io/spec-kit-threatspec/docs/threat-model-format/) for the full spec.
 
 Profiles supply techniques, applicability surfaces, and edition-pinned mappings:
 
@@ -135,7 +135,7 @@ Profiles supply techniques, applicability surfaces, and edition-pinned mappings:
 `.specify/extensions/threatspec/threatspec-config.yml` (see `config-template.yml`):
 
 ```yaml
-profiles: [stride, llm, agent]
+profiles: [stride]          # add llm, agent when the feature calls a model or runs an agent
 enforcement: warn            # strict → CRITICAL findings block /speckit-implement
 severity: { block_on: [critical] }
 risk_acceptance: { require_owner: true, max_duration_days: 180 }

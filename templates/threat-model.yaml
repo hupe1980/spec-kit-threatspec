@@ -17,6 +17,7 @@ threatspec:
   actors: []                  # [{id: actor.end-user, name: End user, trust: untrusted}]
   surfaces: []                # applicability surfaces present (profile ids), e.g. [external-input, llm-inference]
   dispositions: []            # [{technique: model-extraction, disposition: not-applicable, reason: "..."}]
+  exclusions: []              # [{entity: Decimal rounding, reason: "operation, not data"}] (skipped by check C8)
 
 trustZones: []                # [{id: tz.internet, name: Internet, risk: {trustRating: 1}}]
 assets: []                    # [{id: asset.x, name: X, risk: {confidentiality: 0-100, integrity: 0-100, availability: 0-100}, attributes: {type, classification, source}}]

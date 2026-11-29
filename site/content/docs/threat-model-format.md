@@ -160,9 +160,13 @@ threatspec:
   exclusions:
     - entity: Open Event
       reason: Folded into a counter column on Link; no separate asset
+    - entity: Decimal rounding
+      reason: An operation, not data
 ```
 
-A spec key entity listed here is deliberately out of the model, and check C8 skips it. The reason is mandatory.
+A spec key entity listed here is deliberately out of the model, and check C8 skips it. The reason is mandatory. Typical cases are operations listed as key entities in a library spec and entities folded into another asset.
+
+`templates/example-threat-model.yaml` shows one entry of every kind in a valid model.
 
 ## Baseline inheritance
 

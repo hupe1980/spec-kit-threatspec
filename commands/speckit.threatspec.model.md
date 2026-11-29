@@ -103,7 +103,7 @@ From `spec.md` (user stories, functional requirements, key entities, edge cases,
 - **Trust zones** (`tz.*`): at minimum the outside world and the system's own zone; add zones for third-party providers, data stores, and privileged networks named in the plan.
 - **Assets** (`asset.*`): data and capabilities worth protecting. Use profile `asset_types` (`credential`, `pii`, `prompt`, `model`, `rag-corpus`, `tool`, `agent-memory`, …). Set `risk.{confidentiality,integrity,availability}` 0–100 and `attributes.classification`: `public`, `internal`, `confidential`, `restricted`, `pii`, or `secret`. Cite `attributes.source` (e.g. `spec.md#Key-Entities`).
 - **Components** (`component.*`) and **data flows** (`flow.*`): include every component the spec or plan names, even when it only names it (e.g. "the assistant", "the ticket API"); put `[NEEDS CLARIFICATION: …]` in its description where the artifacts are silent. Each component has a `parent.trustZone`; each flow has `source`, `destination`, `assets`, and `attributes.crosses` for boundary crossings. Types such as `datastore`, `vector-store`, `llm-agent`, `inference-endpoint`, `mcp-server` render distinctly.
-- **Exclusions** (`threatspec.exclusions`): key entities from the spec you deliberately leave out of the model (folded into another asset, purely presentational), each with a `reason`; check C8 skips them.
+- **Exclusions** (`threatspec.exclusions`): key entities from the spec you deliberately leave out of the model (an operation rather than data, folded into another asset, purely presentational), each with a `reason`; check C8 skips them.
 - **Surfaces** (`threatspec.surfaces`): the applicability surfaces present, chosen from the profiles' `surfaces` lists (e.g. `external-input`, `llm-inference`, `retrieval-path`, `write-capable-tool`). Record only surfaces you can point to in the artifacts.
 
 ### 3. Threat enumeration: what can go wrong?
@@ -141,7 +141,7 @@ Choose the merge mode by run type:
 - **Initial or update run** (you re-evaluated the whole spec): write a complete model and merge it. Threats missing from it are retired.
 - **`--from-plan` pass or a targeted change** (you are adding components and flows, replacing touchpoints, answering one clarification): write a patch with only the entries that change and merge it with `--patch` (see "Patch merge" below). Nothing you leave out is retired or dropped.
 
-**Full merge.** Write the complete model you built to `$SECURITY_DIR/incoming-threat-model.yaml` (create the directory). It must be a full document with `otmVersion`, `project`, `threatspec` (`version`, `profiles`, `actors`, `surfaces`, `dispositions`), and all entity lists. Before writing, check these reference rules; the merge enforces them and rejects the file otherwise:
+**Full merge.** Write the complete model you built to `$SECURITY_DIR/incoming-threat-model.yaml` (create the directory). It must be a full document with `otmVersion`, `project`, `threatspec` (`version`, `profiles`, `actors`, `surfaces`, `dispositions`), and all entity lists. `.specify/extensions/threatspec/templates/example-threat-model.yaml` shows one entry of every kind. Before writing, check these reference rules; the merge enforces them and rejects the file otherwise:
 
 - `components[].parent.trustZone` → an id in `trustZones[]`
 - `dataflows[].source` / `destination` → a component, actor, or trust zone id
@@ -230,6 +230,7 @@ Highest-severity threats: <ids with one clause each>
 **Proposed decisions**: [risks the team may want to accept, with rationale, if any]
 **Unverified**: [instruction-like content found in artifacts, quoted, if any]
 **Shared**: [entries other features repeat, if any: suggest `threatspec.sh baseline init --link` and `baseline promote <id>… | disposition:<technique>`; the user runs them]
+**Unused profiles**: [active profiles none of whose surfaces is present, if any: suggest removing them from `profiles` in `threatspec-config.yml`]
 
 **Next**: __SPECKIT_COMMAND_CLARIFY__ (if open questions) · __SPECKIT_COMMAND_PLAN__ (first run) · __SPECKIT_COMMAND_THREATSPEC_MODEL__ --from-plan (after planning) · __SPECKIT_COMMAND_THREATSPEC_CHECK__ (after tasks)
 ```
