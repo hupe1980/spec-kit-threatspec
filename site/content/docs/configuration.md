@@ -1,6 +1,6 @@
 +++
 title = "Configuration reference"
-description = "Every threatspec-config.yml key, its default, what reads it, the four-layer precedence order, and the two known documentation inconsistencies."
+description = "Every threatspec-config.yml key, its default, what reads it, and the four-layer precedence order."
 weight = 40
 template = "docs-page.html"
 +++
@@ -9,12 +9,7 @@ ThreatSpec reads one configuration object per repository. Every key is optional;
 
 ## Where the file lives
 
-```bash
-cp .specify/extensions/threatspec/threatspec-config.template.yml \
-   .specify/extensions/threatspec/threatspec-config.yml
-```
-
-`specify extension add threatspec` installs the template into `.specify/extensions/threatspec/`. Commit `threatspec-config.yml`; keep machine-specific values in `threatspec-config.local.yml`, which Spec Kit gitignores.
+`specify extension add threatspec` writes `.specify/extensions/threatspec/threatspec-config.yml` from `config-template.yml` and never overwrites an existing one. Commit `threatspec-config.yml`; keep machine-specific values in `threatspec-config.local.yml`, which Spec Kit gitignores.
 
 ## Precedence
 
@@ -50,10 +45,10 @@ There is no general `SPECKIT_THREATSPEC_<SECTION>_<KEY>` form. Nested keys such 
 ### `profiles`
 
 ```yaml
-profiles: [stride, llm, agent]
+profiles: [stride]   # add llm, agent when the feature calls a model or runs an agent
 ```
 
-Threat catalogs applied when generating and checking a model. Default `[stride]`. Each name resolves to `profiles/<name>.yaml`, which supplies surfaces, techniques, and mitigation patterns.
+Threat catalogs applied when generating and checking a model. Default `[stride]`, which is also what the scaffolded file sets. Each enabled profile asks for a threat or a disposition per technique, so enable `llm` and `agent` only where their surfaces exist. Each name resolves to `profiles/<name>.yaml`, which supplies surfaces, techniques, and mitigation patterns.
 
 A feature's own `threat-model.yaml` wins over this setting. The engine reads `threatspec.profiles` from the model first and only falls back to the configured value when the model does not pin one, so an existing feature keeps the profiles it was generated with even after the repository default changes.
 

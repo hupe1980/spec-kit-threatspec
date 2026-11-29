@@ -41,6 +41,7 @@ except ImportError:  # pragma: no cover
     sys.stderr.write("threatspec: PyYAML is required (pip install pyyaml, or run via uv: uv run --with pyyaml ...)\n")
     sys.exit(2)
 
+VERSION = "0.4.1"  # extension.version in extension.yml
 EXT_ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_PATH = EXT_ROOT / "schemas" / "threat-model.schema.json"
 PROFILES_DIR = EXT_ROOT / "profiles"
@@ -960,7 +961,8 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
         if ent.lower() not in names and ent.lower().replace(" ", "-") not in names:
             findings.append(Finding("C8", "medium", "spec.md#Key-Entities",
                                     f"Key entity '{ent}' is not represented in the threat model",
-                                    "Add it as an asset or component, or note why it is out of scope"))
+                                    f"Add it as an asset or component, or list it under threatspec.exclusions with a reason "
+                                    f"(e.g. an operation, not data): {{entity: {ent}, reason: ...}}"))
 
     # C9 drift
     records = recorded_sources(model)
@@ -1123,7 +1125,7 @@ def report_sarif(findings: List[Finding], paths: Paths) -> str:
         })
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
-        "runs": [{"tool": {"driver": {"name": "threatspec", "version": "0.4.0",
+        "runs": [{"tool": {"driver": {"name": "threatspec", "version": VERSION,
                                        "informationUri": "https://github.com/hupe1980/spec-kit-threatspec",
                                        "rules": list(rules.values())}},
                   "results": results}],

@@ -4,6 +4,27 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-29
+
+Field feedback from a `no_std` library.
+
+### Added
+
+- `templates/example-threat-model.yaml`: a valid model with one entry of every kind; the model command points to it for the incoming file.
+
+### Changed
+
+- The scaffolded `threatspec-config.yml` enables only `stride`, matching the manifest default; `llm` and `agent` are listed in a comment.
+- C8 recommends `threatspec.exclusions` by name, with the entry to add, for key entities that are operations rather than data.
+- The model skeleton lists `threatspec.exclusions`.
+- The model report names active profiles with no surface present and suggests removing them.
+- SARIF `tool.driver.version`, the preset, and the workflow carry the extension version; a test keeps every version pin in step with the manifest.
+
+### Documentation
+
+- Configuration: `extension add` writes `threatspec-config.yml` itself; the copy step is gone.
+- README check table: C7 and C9 list their MEDIUM and LOW variants.
+
 ## [0.4.0] - 2026-11-29
 
 Checks and evidence from the same field feedback.
@@ -208,7 +229,13 @@ Field feedback from a full model → plan pass → check → converge cycle on a
 - `examples/rag-assistant`: a complete first-pass model produced by the model command from a bare spec, with rendered view, check report, and coverage table, kept valid by tests.
 - Test suite covering the manifest, schema, checks, merge, render, convergence, and the shipped example; CI on Linux and Windows across Python 3.11 and 3.13.
 
-[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.2...v0.4.0
+[0.3.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.2.3...v0.3.0
+[0.2.3]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.1.0...v0.2.0

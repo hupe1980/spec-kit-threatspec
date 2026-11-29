@@ -1,6 +1,6 @@
 +++
 title = "Threat model of ThreatSpec itself"
-description = "ThreatSpec's own threat model: what it protects, ten threats it accepts running as an agent with repository read/write access, and their mitigation status."
+description = "ThreatSpec's own threat model: what it protects, the thirteen threats it faces running as an agent with repository read/write access, and their mitigation status."
 weight = 60
 template = "docs-page.html"
 +++

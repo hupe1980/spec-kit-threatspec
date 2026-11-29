@@ -51,6 +51,21 @@ def test_template_skeleton_is_parseable_and_shaped():
         assert key in tpl
 
 
+def test_example_model_is_valid_and_complete(engine):
+    pytest.importorskip("jsonschema")
+    path = ROOT / "templates" / "example-threat-model.yaml"
+    model = engine.load_yaml(path)
+    assert engine.schema_validate(model) == []
+    assert engine.reference_errors(engine.merged_view(model, None)) == []
+    for key in ("trustZones", "assets", "components", "dataflows", "threats", "mitigations", "requirements",
+                "verification", "decisions"):
+        assert model[key], f"example has no {key}"
+    for key in ("actors", "surfaces", "dispositions", "exclusions"):
+        assert model["threatspec"][key], f"example has no threatspec.{key}"
+    tpl = yaml.safe_load((ROOT / "templates" / "threat-model.yaml").read_text(encoding="utf-8"))
+    assert set(model["threatspec"]) <= set(tpl["threatspec"]), "the skeleton lacks a threatspec key the example uses"
+
+
 def test_profiles_are_consistent():
     for name in ("stride", "llm", "agent"):
         prof = yaml.safe_load((ROOT / "profiles" / f"{name}.yaml").read_text(encoding="utf-8"))

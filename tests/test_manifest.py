@@ -67,6 +67,11 @@ def test_defaults_live_under_config():
     assert m["config"]["defaults"]["profiles"]
 
 
+def test_config_template_scaffolds_the_default_profiles():
+    tpl = yaml.safe_load((ROOT / "config-template.yml").read_text(encoding="utf-8"))
+    assert tpl["profiles"] == load_manifest()["config"]["defaults"]["profiles"] == ["stride"]
+
+
 def test_manifest_validates_with_specify_cli_if_installed():
     try:
         from specify_cli.extensions import ExtensionManifest  # type: ignore
@@ -116,3 +121,14 @@ def test_command_prompts_expand_user_input_once():
     """Agents substitute $ARGUMENTS textually; every extra occurrence repeats the whole user input."""
     for cmd in (ROOT / "commands").glob("*.md"):
         assert cmd.read_text(encoding="utf-8").count("$ARGUMENTS") == 1, cmd.name
+
+
+def test_every_version_pin_matches_the_manifest():
+    version = load_manifest()["extension"]["version"]
+    assert f'VERSION = "{version}"' in (ROOT / "scripts" / "python" / "threatspec.py").read_text(encoding="utf-8")
+    for f in ("preset/threatspec-sdd/preset.yml", "workflow/secure-sdd/workflow.yml"):
+        assert yaml.safe_load((ROOT / f).read_text(encoding="utf-8"))[f.split("/")[0]]["version"] == version, f
+    assert f'version = "{version}"' in (ROOT / "site" / "config.toml").read_text(encoding="utf-8")
+    for f in ("README.md", "site/content/_index.md", "site/content/docs/workflow.md"):
+        for pin in re.findall(r"(?:/tags/v|spec-kit-threatspec@v)(\d+\.\d+\.\d+)", (ROOT / f).read_text(encoding="utf-8")):
+            assert pin == version, f"{f} pins v{pin}"

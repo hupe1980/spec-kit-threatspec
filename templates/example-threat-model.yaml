@@ -1,0 +1,148 @@
+# Example ThreatSpec model: one entry of every kind, for a small paste service.
+# Shape reference for security/incoming-threat-model.yaml; validated against schemas/threat-model.schema.json.
+# A real model also records a threat or a disposition for every profile technique (see `threatspec.sh techniques`).
+
+otmVersion: "0.2.0"
+project:
+  id: 001-paste-service
+  name: Paste service
+
+threatspec:
+  version: "0.1"
+  generated: "2026-11-29T00:00:00Z"
+  profiles: [stride]
+  extends: null
+  sources: []                                   # filled by merge
+  actors:
+    - id: actor.visitor
+      name: Visitor
+      description: Anyone on the internet; submits and reads snippets without an account.
+      trust: untrusted
+  surfaces: [external-input, persistent-store, network-boundary]
+  dispositions:
+    - technique: credential-theft
+      disposition: not-applicable
+      reason: "no authentication surface: spec.md#Assumptions says visitors have no accounts"
+    - technique: privilege-escalation-via-config
+      disposition: no-threat-detected
+      reason: "persistent-store surface present, but the service writes only snippets, never configuration or secrets"
+  exclusions:
+    - entity: Snippet expiry
+      reason: "an operation on asset.snippet, not data of its own"
+
+trustZones:
+  - id: tz.internet
+    name: Internet
+    risk: {trustRating: 10}
+  - id: tz.service
+    name: Paste service
+    risk: {trustRating: 80}
+
+assets:
+  - id: asset.snippet
+    name: Snippet
+    description: Text a visitor submits and anyone with the link can read.
+    risk: {confidentiality: 40, integrity: 70, availability: 50}
+    attributes:
+      type: business-data
+      classification: internal
+      source: spec.md#Key-Entities
+
+components:
+  - id: component.api
+    name: Paste API
+    type: service
+    parent: {trustZone: tz.service}
+    attributes: {source: plan.md#Architecture}
+  - id: component.snippet-store
+    name: Snippet store
+    type: datastore
+    parent: {trustZone: tz.service}
+    assets: [asset.snippet]
+    attributes: {source: plan.md#Storage}
+
+dataflows:
+  - id: flow.submit
+    name: Submit snippet
+    source: actor.visitor
+    destination: component.api
+    assets: [asset.snippet]
+    attributes:
+      source: spec.md#FR-001
+      crosses: [tz.internet]
+  - id: flow.store
+    name: Store snippet
+    source: component.api
+    destination: component.snippet-store
+    assets: [asset.snippet]
+    attributes: {source: plan.md#Storage}
+
+threats:
+  - id: threat.snippet-sql-injection
+    name: Snippet text reaches the store's query unescaped and alters or reads other snippets
+    categories: [Tampering]
+    cwes: [CWE-89]
+    risk: {likelihood: 50, impact: 70}
+    attributes:
+      technique: injection
+      profile: stride
+      disposition: threat
+      actor: actor.visitor
+      assets: [asset.snippet]
+      elements: [flow.store]
+      source: spec.md#FR-001
+      status: open
+  - id: threat.snippet-flood
+    name: A visitor submits snippets faster than the store can absorb them
+    categories: [Denial of Service]
+    cwes: [CWE-770]
+    risk: {likelihood: 40, impact: 30}
+    attributes:
+      technique: resource-exhaustion
+      profile: stride
+      disposition: threat
+      actor: actor.visitor
+      assets: [asset.snippet]
+      elements: [component.api]
+      source: spec.md#FR-001
+      status: accepted
+
+mitigations:
+  - id: mitigation.parameterized-store-queries
+    name: The API writes and reads snippets only through parameterized queries
+    riskReduction: 90
+    attributes:
+      threats: [threat.snippet-sql-injection]
+      kind: preventive
+      touchpoints: [component.api]
+      requirements: [SR-001]
+      status: required
+
+requirements:
+  - id: SR-001
+    statement: The API MUST pass snippet text to the store only as a bound query parameter.
+    priority: P1
+    method: test
+    mitigations: [mitigation.parameterized-store-queries]
+    acceptance:
+      - given: a snippet whose text is "'); DELETE FROM snippets; --"
+        when: a visitor submits it
+        then: the snippet is stored verbatim and no other snippet changes
+    tasks: [T012]
+
+verification:                                   # appended by converge; never edit
+  - id: verification.sr-001.1
+    requirement: SR-001
+    method: test
+    evidence: tests/test_store.py::test_snippet_text_is_bound
+    result: pass
+    verdict: verified
+    verified_at: "2026-11-29T00:00:00Z"
+
+decisions:
+  - id: decision.accept-snippet-flood
+    threat: threat.snippet-flood
+    status: accepted
+    owner: "@platform-team"
+    rationale: The edge proxy already rate-limits per client; revisit if the service leaves it.
+    expires: "2027-05-29"

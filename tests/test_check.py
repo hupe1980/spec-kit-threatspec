@@ -182,7 +182,8 @@ def test_c8_respects_recorded_exclusions(engine, rag_repo, rag_feature):
     spec = paths.spec
     spec.write_text(spec.read_text(encoding="utf-8").replace("- **Conversation**:", "- **Open Event**: A counter of opens.\n- **Conversation**:"), encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
-    assert any(f.check == "C8" and "Open Event" in f.summary for f in findings)
+    c8 = [f for f in findings if f.check == "C8" and "Open Event" in f.summary]
+    assert c8 and "threatspec.exclusions" in c8[0].recommendation
     model = engine.load_model(paths.model)
     model["threatspec"]["exclusions"] = [{"entity": "Open Event", "reason": "Folded into a counter column; no separate asset"}]
     model["threatspec"]["sources"] = engine.sources_for(paths)
