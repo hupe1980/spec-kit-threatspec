@@ -284,3 +284,15 @@ def test_feature_sr_after_baseline_numbering_is_clean(engine, rag_repo, rag_feat
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
     assert "C2" not in checks(findings)
     assert engine.main(["validate", str(model)]) == 0
+
+
+def test_malformed_sources_are_a_c1_finding_not_a_crash(engine, rag_repo, rag_feature):
+    # `sources` holds `{path, sha256}` records; a model that lists plain document names there
+    # (an easy mistake when writing a project baseline by hand) used to crash `check` at the
+    # drift step after C1 had already been recorded.
+    model_path = rag_feature / "threat-model.yaml"
+    model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+    model["threatspec"]["sources"] = ["spec.md", "concepts/OVERVIEW.md"]
+    model_path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    assert "C1" in checks(findings)

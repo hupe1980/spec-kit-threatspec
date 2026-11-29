@@ -63,7 +63,7 @@ Run from the repository root (bash, or the `.ps1` wrapper under `scripts/powersh
 .specify/extensions/threatspec/scripts/bash/threatspec.sh paths --json
 ```
 
-The engine picks the feature in this order: `--feature-dir` (pass it before the subcommand), `$SPECIFY_FEATURE`, the current git branch name under `specs/`, the newest `specs/*/spec.md`. `FEATURE_SOURCE` says which one applied; state it in your report, and confirm the feature with the user when several exist and none was named.
+The engine picks the feature in Spec Kit's order: `--feature-dir <dir>` (before or after the subcommand), `$SPECIFY_FEATURE_DIRECTORY`, `.specify/feature.json`, then `$SPECIFY_FEATURE`, the git branch name, the newest spec. A directory named by the first three must exist; the engine stops rather than fall back. `FEATURE_SOURCE` says which one applied; state it in your report, and confirm the feature with the user when several exist and none was named.
 
 If `FEATURE_DIR` is null, STOP and tell the user to run `__SPECKIT_COMMAND_SPECIFY__`. If `EXISTS.model` is false, STOP and tell the user to run `__SPECKIT_COMMAND_THREATSPEC_MODEL__`. If `EXISTS.tasks` is false, continue but note that task coverage (C5) and pass S6 are skipped until `__SPECKIT_COMMAND_TASKS__` has run.
 
@@ -98,6 +98,7 @@ The checks:
 | C10 | Stated severity differs from the matrix without an override reason |
 | C11 | Technique marked not-applicable while its surfaces are present |
 | C12 | Threat marked needs-clarification (a spec question, not a rated threat) |
+| C13 | Technique recorded as a disposition while a threat uses it |
 
 Capture both outputs verbatim; they are the first part of your report. When the engine cannot run, say so and perform C2–C7 manually from the YAML, marking the report `engine: unavailable`.
 

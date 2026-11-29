@@ -4,6 +4,34 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-29
+
+Fixes from ten repositories running 0.3.1. Ids refer to the field feedback items.
+
+### Added
+
+- `baseline init [--link]` writes the project model at `model.baseline`; `--link` sets `extends` in feature models that have none. `baseline promote <id>… | disposition:<technique> | disposition:*` moves structure, threats, mitigations, decisions, actors, and dispositions from a feature into it; a clashing id is renamed `<id>-2` with its references, and a promotion that would leave the baseline pointing at a feature-only entry is refused. Requirements stay feature-local. (TS-21)
+- Feature models inherit the baseline's dispositions; C11 checks an inherited not-applicable disposition against the feature's surfaces unless the feature threatens the technique, and `coverage` and the rendered model mark it `(baseline)`. (TS-21, TS-32)
+- C13 (MEDIUM): a technique recorded as a disposition while a threat uses it. (TS-04)
+- `.specify/feature.json` and `$SPECIFY_FEATURE_DIRECTORY` select the feature, in Spec Kit's order, and may point anywhere under `specs/`, including `specs/archive/`. (TS-07)
+
+### Changed
+
+- `--feature-dir` and `--repo` work before or after the subcommand, and every command prints `feature: <dir> (from <source>)` on stderr; reports name the source. `validate` without a path validates the feature's model. (TS-03)
+- A directory named by `--feature-dir`, `$SPECIFY_FEATURE_DIRECTORY`, or `feature.json` must exist; the engine stops instead of falling back to the newest spec. An explicit `--repo` is used as given, not walked up to the nearest `.git`. (TS-03, TS-07)
+- The printed evidence marker is the full directory name (`007-rag-assistant/SR-001`), so it stays unique when a later feature shares the slug; the slug form is still read. (TS-15)
+- A qualifier covers every id joined to it (`delivery/SR-001 and SR-002`, `…_sr_001_and_sr_002`). A bare id in a file whose qualified markers all name one feature defining it is listed under `inferred_test_files` for that feature instead of `ambiguous_test_files`; it is a hint for the judge, not evidence. Ids no longer match inside a word (`USR-002`), and `SR-001/SR-002` is two markers. (TS-08, TS-09)
+- `merge` refuses unknown keys in threats, mitigations, requirements, and acceptance scenarios, and null-valued unknown attributes: the signature of an unquoted comma in flow style. `converge-apply` refuses unknown verdict keys and a `result` that contradicts the `verdict`. (TS-25)
+- An `extends` that names a missing file is a C2 finding; a repository-relative `extends` resolves. New models created by `init` or a first `merge` extend the configured baseline once it exists. (TS-21)
+
+### Fixed
+
+- A second `converge-apply` reported zero open blocking threats once their remediation tasks existed. (TS-01)
+- Requirement counts in `check`, `render`, and `coverage` used any passing verification entry; the newest entry decides, and its `verdict` takes precedence over `result`. (TS-02)
+- A `threatspec.sources` entry that is not a `{path, sha256}` record crashed `check`, `merge`, `converge-apply`, and `rehash`. It is a C1 finding, and a patch merge or `rehash` drops it. (TS-33)
+- CI's engine smoke test resolved the fixture's feature against the repository root.
+- SARIF output reports tool version `0.3.2`.
+
 ## [0.3.1] - 2026-11-20
 
 Field feedback from updating to 0.3.0 and converging two features of a service with a daemon, a database, and web screens.

@@ -7,10 +7,11 @@ Subcommands
   validate        Validate a model against the ThreatSpec schema and reference rules
   merge           Merge an LLM-produced model into the existing one (stable ids, human fields kept);
                   --patch applies a partial document keyed by id instead of a complete one
+  baseline        init: write the project baseline at model.baseline; promote: move feature entries into it
   rehash          Re-record the spec.md/plan.md hashes after an edit that left the model valid
   techniques      List profile surfaces, techniques, and mitigation patterns (md | json); needs no feature
   render          Render threat-model.md and the SR block inside spec.md
-  check           Run gap checks C1–C12 (md | json | sarif), exit code reflects severity
+  check           Run gap checks C1–C13 (md | json | sarif), exit code reflects severity
   coverage        Technique × surface × threat/disposition and SR → threat/mitigation/task tables
   converge-scan   Collect per-requirement evidence facts for the converge command
   converge-apply  Record verdicts, write the convergence report, append remediation tasks
@@ -134,7 +135,7 @@ def sort_entities(model: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(ts.get("actors"), list):
         ts["actors"] = sorted(ts["actors"], key=lambda i: str(i.get("id", "")))
     if isinstance(ts.get("sources"), list):
-        ts["sources"] = sorted(ts["sources"], key=lambda i: str(i.get("path", "")))
+        ts["sources"] = sorted(ts["sources"], key=lambda i: str(i.get("path", "") if isinstance(i, dict) else i))
     return model
 
 
@@ -169,27 +170,70 @@ def find_repo_root(start: Path) -> Path:
 FEATURE_SOURCE = {"how": "none"}
 
 
-def resolve_feature_dir(repo: Path, explicit: Optional[str]) -> Optional[Path]:
-    """Resolution order: --feature-dir, $SPECIFY_FEATURE, current git branch, newest specs/*/spec.md."""
+def feature_paths(repo: Path) -> Dict[str, Path]:
+    """Feature directory name → path. A directory under `specs/` with a spec.md or threat-model.yaml is a feature;
+    one without (`specs/archive/`) is a group whose children are features. A top-level feature wins a name clash."""
     specs = repo / "specs"
+    out: Dict[str, Path] = {}
+    if not specs.is_dir():
+        return out
+    groups = []
+    for d in sorted(specs.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        if (d / "spec.md").exists() or (d / MODEL_FILE).exists():
+            out[d.name] = d
+        else:
+            groups.append(d)
+    for g in groups:
+        for d in sorted(g.iterdir()):
+            if d.is_dir() and ((d / "spec.md").exists() or (d / MODEL_FILE).exists()):
+                out.setdefault(d.name, d)
+    return out
+
+
+def _feature_at(repo: Path, value: str, origin: str) -> Path:
+    p = Path(value)
+    p = p if p.is_absolute() else repo / p
+    if not p.is_dir():
+        raise SystemExit(f"threatspec: {origin} names {value}, which does not exist; fix it or pass --feature-dir")
+    return p
+
+
+def resolve_feature_dir(repo: Path, explicit: Optional[str]) -> Optional[Path]:
+    """Resolution order: --feature-dir, $SPECIFY_FEATURE_DIRECTORY, .specify/feature.json (Spec Kit's own order),
+    then $SPECIFY_FEATURE, the git branch name, and the newest spec. A directory named by the first three must
+    exist; the engine never falls back past it."""
     if explicit:
-        p = Path(explicit)
         FEATURE_SOURCE["how"] = "--feature-dir"
-        return p if p.is_absolute() else (repo / p)
+        return _feature_at(repo, explicit, "--feature-dir")
+    env_dir = os.environ.get("SPECIFY_FEATURE_DIRECTORY")
+    if env_dir:
+        FEATURE_SOURCE["how"] = "SPECIFY_FEATURE_DIRECTORY"
+        return _feature_at(repo, env_dir, "SPECIFY_FEATURE_DIRECTORY")
+    fj = repo / ".specify" / "feature.json"
+    if fj.exists():
+        try:
+            value = (json.loads(fj.read_text(encoding="utf-8")) or {}).get("feature_directory")
+        except (ValueError, AttributeError) as exc:
+            raise SystemExit(f"threatspec: {fj} is not valid JSON ({exc})") from None
+        if value:
+            FEATURE_SOURCE["how"] = "feature.json"
+            return _feature_at(repo, str(value), ".specify/feature.json")
+    known = feature_paths(repo)
     env = os.environ.get("SPECIFY_FEATURE")
-    if env and (specs / env).is_dir():
+    if env and env in known:
         FEATURE_SOURCE["how"] = "SPECIFY_FEATURE"
-        return specs / env
+        return known[env]
     branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repo)
-    if branch and (specs / branch).is_dir():
+    if branch and branch in known:
         FEATURE_SOURCE["how"] = "git-branch"
-        return specs / branch
-    if specs.is_dir():
-        candidates = sorted((d for d in specs.iterdir() if d.is_dir() and (d / "spec.md").exists()),
-                            key=lambda d: d.stat().st_mtime, reverse=True)
-        if candidates:
-            FEATURE_SOURCE["how"] = "newest-spec"
-            return candidates[0]
+        return known[branch]
+    candidates = sorted((d for d in known.values() if (d / "spec.md").exists()),
+                        key=lambda d: d.stat().st_mtime, reverse=True)
+    if candidates:
+        FEATURE_SOURCE["how"] = "newest-spec"
+        return candidates[0]
     return None
 
 
@@ -296,9 +340,19 @@ class Paths:
 
 
 def get_paths(args: argparse.Namespace) -> Paths:
-    repo = find_repo_root(Path(getattr(args, "repo", None) or os.getcwd()))
+    explicit_repo = getattr(args, "repo", None)
+    repo = Path(explicit_repo).resolve() if explicit_repo else find_repo_root(Path.cwd())
     feature = resolve_feature_dir(repo, getattr(args, "feature_dir", None))
+    if feature is not None:
+        print(f"feature: {feature_label(repo, feature)} (from {FEATURE_SOURCE['how']})", file=sys.stderr)
     return Paths(repo, feature)
+
+
+def feature_label(repo: Path, feature: Path) -> str:
+    try:
+        return feature.resolve().relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        return str(feature)
 
 
 # --------------------------------------------------------------------------- model helpers
@@ -329,16 +383,34 @@ def load_model(path: Path) -> Dict[str, Any]:
     return model
 
 
-def load_baseline(model: Dict[str, Any], model_path: Path) -> Optional[Dict[str, Any]]:
+def baseline_path(model: Dict[str, Any], model_path: Path) -> Optional[Path]:
+    """Where `threatspec.extends` points: relative to the model (what init writes), else to the repository root."""
     ext = (model.get("threatspec") or {}).get("extends")
     if not ext:
         return None
-    p = Path(ext)
-    if not p.is_absolute():
-        p = (model_path.parent / p).resolve()
-    if not p.exists():
+    p = Path(str(ext))
+    if p.is_absolute():
+        return p
+    near = (model_path.parent / p).resolve()
+    if near.exists():
+        return near
+    return (find_repo_root(model_path.parent) / p).resolve()
+
+
+def load_baseline(model: Dict[str, Any], model_path: Path) -> Optional[Dict[str, Any]]:
+    p = baseline_path(model, model_path)
+    if not p or not p.exists():
         return None
-    return load_yaml(p)
+    data = load_yaml(p)
+    return data if isinstance(data, dict) else None
+
+
+def baseline_missing(model: Dict[str, Any], model_path: Path) -> List[str]:
+    p = baseline_path(model, model_path)
+    if p and not p.exists():
+        return [f"threatspec.extends names {model['threatspec']['extends']}, which does not exist "
+                "(create it with `baseline init`, or set extends: null)"]
+    return []
 
 
 def merged_view(model: Dict[str, Any], baseline: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -358,6 +430,11 @@ def merged_view(model: Dict[str, Any], baseline: Optional[Dict[str, Any]]) -> Di
     for a in bts.get("actors") or []:
         if a.get("id") not in ids:
             vts.setdefault("actors", []).append(a)
+    # Inherited dispositions are judged against the feature's own surfaces (C11); the feature's wins.
+    techs = {d.get("technique") for d in vts.get("dispositions") or []}
+    for d in bts.get("dispositions") or []:
+        if isinstance(d, dict) and d.get("technique") not in techs:
+            vts.setdefault("dispositions", []).append({**d, "inherited": True})
     return view
 
 
@@ -397,6 +474,12 @@ def source_hash(path: Path) -> str:
     return hashlib.sha256(text.rstrip("\n").encode("utf-8")).hexdigest()
 
 
+def recorded_sources(model: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Recorded `threatspec.sources` by path. Malformed entries are skipped: C1 reports them."""
+    return {s["path"]: s for s in (model.get("threatspec") or {}).get("sources") or []
+            if isinstance(s, dict) and s.get("path")}
+
+
 def sources_for(paths: Paths) -> List[Dict[str, str]]:
     out = []
     for p in (paths.spec, paths.plan):
@@ -425,6 +508,9 @@ def builtin_validate(model: Dict[str, Any]) -> List[str]:
                 continue
             if not re.match(pat, str(item["id"])):
                 errors.append(f"{key}[{i}] id '{item['id']}' does not match {pat}")
+    for i, src in enumerate((model.get("threatspec") or {}).get("sources") or []):
+        if not isinstance(src, dict) or not src.get("path") or not src.get("sha256"):
+            errors.append(f"threatspec/sources/{i}: must be a {{path, sha256}} record (re-run `rehash` to rebuild)")
     for t in model.get("threats") or []:
         if not isinstance(t, dict):
             continue
@@ -463,6 +549,46 @@ def schema_validate(model: Dict[str, Any]) -> List[str]:
         loc = "/".join(str(p) for p in err.path) or "<root>"
         errors.append(f"{loc}: {err.message}")
     return errors + builtin_validate(model)
+
+
+def _schema_keys() -> Dict[str, Tuple[Set[str], Set[str]]]:
+    """Allowed top-level and `attributes` keys per entity list, read from the schema."""
+    props = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"]
+    out: Dict[str, Tuple[Set[str], Set[str]]] = {}
+    for key in ("threats", "mitigations", "requirements"):
+        item = props[key]["items"]["properties"]
+        out[key] = (set(item), set((item.get("attributes") or {}).get("properties") or {}))
+    acceptance = props["requirements"]["items"]["properties"]["acceptance"]["items"]["properties"]
+    out["acceptance"] = (set(acceptance), set())
+    return out
+
+
+def unknown_key_errors(doc: Dict[str, Any], where: str = "", existing: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Keys the schema does not know inside threats, mitigations, requirements, and acceptance scenarios.
+
+    A flow-style mapping with an unquoted comma (`{name: Read, write}`) parses into a junk key with a null value,
+    and a misspelt key would silently be ignored; both are refused here, naming the key. `attributes` stay open
+    for extension: only a null-valued unknown key there (the flow-style signature) is refused, unless the doc is a
+    patch (`existing` given) and the key exists on that entity, where null deletes it."""
+    errs: List[str] = []
+    keys = _schema_keys()
+    for key in ("threats", "mitigations", "requirements"):
+        top, attrs = keys[key]
+        for item in doc.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            loc = f"{where}{key}[{item.get('id', '?')}]"
+            errs += [f"{loc}: unknown key '{k}'" for k in item if k not in top]
+            at = item.get("attributes")
+            if isinstance(at, dict):
+                had = ((index_by_id((existing or {}).get(key)).get(item.get("id")) or {}).get("attributes") or {})
+                errs += [f"{loc}.attributes: unknown key '{k}' with no value (an unquoted comma in flow style?)"
+                         for k, v in at.items() if k not in attrs and v is None and k not in had]
+            for n, ac in enumerate(item.get("acceptance") or [] if key == "requirements" else []):
+                if isinstance(ac, dict):
+                    errs += [f"{loc}.acceptance[{n}]: unknown key '{k}' (expected given, when, then)"
+                             for k in ac if k not in keys["acceptance"][0]]
+    return errs
 
 
 def reference_errors(view: Dict[str, Any]) -> List[str]:
@@ -602,6 +728,8 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
         findings.append(Finding("C2", "critical", loc, e, "Point the reference at an existing id or add the entity"))
     for e in baseline_conflicts(model, baseline):
         findings.append(Finding("C2", "critical", loc, e, "Renumber the feature requirement (and its tags in tasks.md and tests)"))
+    for e in baseline_missing(model, model_path):
+        findings.append(Finding("C2", "critical", loc, e, "Point extends at the project baseline"))
 
     profiles = load_profiles((model.get("threatspec") or {}).get("profiles") or cfg.get("profiles") or ["stride"])
     levels, matrix = severity_matrix(profiles)
@@ -717,7 +845,7 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
                                     "Add it as an asset or component, or note why it is out of scope"))
 
     # C9 drift
-    recorded = {s.get("path"): s.get("sha256") for s in (model.get("threatspec") or {}).get("sources") or []}
+    recorded = {k: v.get("sha256") for k, v in recorded_sources(model).items()}
     for src in sources_for(paths):
         if recorded.get(src["path"]) and recorded[src["path"]] != src["sha256"]:
             findings.append(Finding("C9", "medium", src["path"], f"{src['path']} changed since the model was generated",
@@ -727,20 +855,39 @@ def run_checks(paths: Paths, cfg: Dict[str, Any]) -> Tuple[List[Finding], Dict[s
             findings.append(Finding("C9", "low", src["path"], f"{src['path']} was not hashed when the model was generated",
                                     "Re-run the model command"))
 
+    threatened: Dict[str, List[str]] = {}
+    for t in model.get("threats") or []:
+        at = t.get("attributes") or {}
+        if at.get("technique") and at.get("status") != "retired" and not is_clarification(t):
+            threatened.setdefault(at["technique"], []).append(t["id"])
+
     # C11 not-applicable dispositions whose surface exists
     surfaces = set((model.get("threatspec") or {}).get("surfaces") or [])
     tech_surfaces: Dict[str, List[str]] = {}
     for prof in profiles:
         for tech in prof.get("techniques") or []:
             tech_surfaces[tech["id"]] = tech.get("surfaces") or []
-    for disp in (model.get("threatspec") or {}).get("dispositions") or []:
+    for disp in (view.get("threatspec") or {}).get("dispositions") or []:
         if disp.get("disposition") != "not-applicable":
             continue
+        if disp.get("inherited") and disp.get("technique") in threatened:
+            continue  # the feature evaluated the technique and found a threat: that overrides the baseline
         needed = tech_surfaces.get(disp.get("technique"), [])
         if needed and all(s in surfaces for s in needed):
+            origin = " (inherited from the baseline)" if disp.get("inherited") else ""
             findings.append(Finding("C11", "medium", f"{loc}#dispositions/{disp.get('technique')}",
-                                    f"Technique '{disp.get('technique')}' is marked not-applicable but its surfaces {needed} are present",
-                                    "Evaluate the technique or remove the surface"))
+                                    f"Technique '{disp.get('technique')}' is marked not-applicable{origin} but its surfaces {needed} are present",
+                                    "Evaluate the technique for this feature: a threat or a feature disposition overrides the baseline"
+                                    if origin else "Evaluate the technique or remove the surface"))
+
+    # C13 technique both dispositioned and threatened
+    for disp in (model.get("threatspec") or {}).get("dispositions") or []:
+        tech = disp.get("technique")
+        if tech in threatened:
+            findings.append(Finding("C13", "medium", f"{loc}#dispositions/{tech}",
+                                    f"Technique '{tech}' is {disp.get('disposition')} but threat "
+                                    f"{', '.join(f'`{t}`' for t in sorted(threatened[tech]))} uses it",
+                                    "Remove the disposition, or retire the threat if the technique does not apply"))
 
     findings = aggregate_c6(findings, loc)
     findings.sort(key=lambda f: (-SEVERITY_ORDER.get(f.severity, 0), f.check, f.location))
@@ -775,8 +922,8 @@ def summarize(view: Dict[str, Any], model: Dict[str, Any], tasks: List[Dict[str,
         by_sev[sev] = by_sev.get(sev, 0) + 1
     reqs = model.get("requirements") or []
     with_tasks = sum(1 for r in reqs if tasks_for_requirement(tasks, r))
-    verified = sum(1 for r in reqs if any(v.get("verdict") == "verified" or v.get("result") == "pass"
-                                          for v in verifications.get(r["id"], [])))
+    latest = latest_verification({"verification": [v for vs in verifications.values() for v in vs]})
+    verified = sum(1 for r in reqs if is_verified(latest.get(r["id"])))
     counts: Dict[str, int] = {}
     for f in findings:
         counts[f.severity] = counts.get(f.severity, 0) + 1
@@ -805,7 +952,8 @@ def exit_code_for(findings: List[Finding], strict: bool) -> int:
 
 def report_md(findings: List[Finding], metrics: Dict[str, Any], paths: Paths, enforcement: str) -> str:
     lines = ["## ThreatSpec Check Report", ""]
-    lines.append(f"Feature: `{paths.feature.name if paths.feature else '?'}` · Model: `{MODEL_FILE}` · Enforcement: `{enforcement}`")
+    lines.append(f"Feature: `{feature_label(paths.repo, paths.feature) if paths.feature else '?'}` (from {FEATURE_SOURCE['how']}) · "
+                 f"Model: `{MODEL_FILE}` · Enforcement: `{enforcement}`")
     lines.append("")
     if findings:
         lines += ["| ID | Check | Severity | Location | Summary | Recommendation |", "|---|---|---|---|---|---|"]
@@ -849,7 +997,7 @@ def report_sarif(findings: List[Finding], paths: Paths) -> str:
         })
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
-        "runs": [{"tool": {"driver": {"name": "threatspec", "version": "0.3.1",
+        "runs": [{"tool": {"driver": {"name": "threatspec", "version": "0.3.2",
                                        "informationUri": "https://github.com/hupe1980/spec-kit-threatspec",
                                        "rules": list(rules.values())}},
                   "results": results}],
@@ -862,7 +1010,7 @@ CHECK_NAMES = {
     "C4": "Mitigation without requirement", "C5": "Requirement without task", "C6": "Requirement without verification",
     "C7": "Incomplete or expired decision", "C8": "Spec entity missing from model", "C9": "Source drift",
     "C10": "Severity inconsistent with matrix", "C11": "Not-applicable disposition with surface present",
-    "C12": "Threat needs clarification",
+    "C12": "Threat needs clarification", "C13": "Technique both dispositioned and threatened",
 }
 
 
@@ -875,7 +1023,7 @@ def coverage(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
     ts = model.get("threatspec") or {}
     profiles = load_profiles(ts.get("profiles") or cfg.get("profiles") or ["stride"])
     present = set(ts.get("surfaces") or [])
-    dispositions = {d.get("technique"): d for d in ts.get("dispositions") or []}
+    dispositions = {d.get("technique"): d for d in (view.get("threatspec") or {}).get("dispositions") or []}
     by_tech: Dict[str, List[str]] = {}
     for t in view.get("threats") or []:
         at = t.get("attributes") or {}
@@ -891,7 +1039,7 @@ def coverage(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
             if threats:
                 state = "threat"
             elif disp:
-                state = disp.get("disposition")
+                state = disp.get("disposition") + (" (baseline)" if disp.get("inherited") else "")
             else:
                 state = "uncovered" if applicable else "surface-absent"
             techniques.append({"profile": prof["profile"]["id"], "technique": tech["id"], "category": tech.get("category"),
@@ -899,18 +1047,16 @@ def coverage(paths: Paths, cfg: Dict[str, Any]) -> Dict[str, Any]:
                                "threats": threats, "reason": (disp or {}).get("reason", "")})
     mits = index_by_id(view.get("mitigations"))
     tasks = parse_tasks(paths.tasks)
-    ver: Dict[str, List[Dict[str, Any]]] = {}
-    for v in view.get("verification") or []:
-        ver.setdefault(v.get("requirement"), []).append(v)
+    latest_by_req = latest_verification(view)
     reqs = []
     for r in sorted(model.get("requirements") or [], key=lambda x: x["id"]):
         threats = sorted({t for m in r.get("mitigations") or [] for t in (mits.get(m, {}).get("attributes") or {}).get("threats") or []})
         rt = tasks_for_requirement(tasks, r)
-        latest = max(ver.get(r["id"], []), key=lambda v: str(v.get("verified_at", "")), default=None)
+        latest = latest_by_req.get(r["id"])
         reqs.append({"id": r["id"], "priority": r.get("priority", "P2"), "threats": threats,
                      "mitigations": r.get("mitigations") or [],
                      "tasks": [t["id"] + ("*" if t["done"] else "") for t in rt],
-                     "verified": (latest or {}).get("verdict") == "verified" or (latest or {}).get("result") == "pass",
+                     "verified": is_verified(latest),
                      "latest_verdict": (latest or {}).get("verdict")})
     clar = [t["id"] for t in model.get("threats") or []
             if is_clarification(t) and (t.get("attributes") or {}).get("status") != "retired"]
@@ -1080,8 +1226,8 @@ def merge_models(existing: Dict[str, Any], incoming: Dict[str, Any], paths: Path
     if record_sources or not ts_old.get("sources"):
         ts_new["sources"] = current
     else:
-        ts_new["sources"] = copy.deepcopy(ts_old["sources"])
-        recorded = {x.get("path"): x.get("sha256") for x in ts_old["sources"]}
+        ts_new["sources"] = copy.deepcopy(list(recorded_sources(existing).values()))  # malformed entries dropped
+        recorded = {k: v.get("sha256") for k, v in recorded_sources(existing).items()}
         changed = [x["path"] for x in current if recorded.get(x["path"]) != x["sha256"]]
         if changed:
             notes.append(f"source hashes kept; {', '.join(changed)} changed since they were recorded, so C9 stays "
@@ -1291,7 +1437,7 @@ def render_markdown(model: Dict[str, Any], view: Dict[str, Any], paths: Paths, c
     L.append("")
     L.append("| Threats | Critical | High | Medium | Low | Needs clarification | Not applicable | Mitigations | Requirements | Decisions |")
     L.append("|---|---|---|---|---|---|---|---|---|---|")
-    na = sum(1 for d in ts.get("dispositions") or [] if d.get("disposition") == "not-applicable")
+    na = sum(1 for d in (view.get("threatspec") or {}).get("dispositions") or [] if d.get("disposition") == "not-applicable")
     L.append(f"| {len(threats)} | {sev_counts.get('critical', 0)} | {sev_counts.get('high', 0)} | {sev_counts.get('medium', 0)} | "
              f"{sev_counts.get('low', 0)} | {len(clarifications)} | {na} | {len(view.get('mitigations') or [])} | {len(reqs)} | {len(view.get('decisions') or [])} |")
     L.append("")
@@ -1350,11 +1496,12 @@ def render_markdown(model: Dict[str, Any], view: Dict[str, Any], paths: Paths, c
     else:
         L.append("No threats recorded yet.")
     L.append("")
-    dispositions = ts.get("dispositions") or []
+    dispositions = (view.get("threatspec") or {}).get("dispositions") or []
     if dispositions:
         L += ["### Techniques evaluated without findings", "", "| Technique | Disposition | Reason |", "|---|---|---|"]
         for d in dispositions:
-            L.append(f"| {d.get('technique')} | {d.get('disposition')} | {md_escape(d.get('reason', ''))} |")
+            origin = " (baseline)" if d.get("inherited") else ""
+            L.append(f"| {d.get('technique')} | {d.get('disposition')}{origin} | {md_escape(d.get('reason', ''))} |")
         L.append("")
 
     if view.get("mitigations"):
@@ -1371,7 +1518,8 @@ def render_markdown(model: Dict[str, Any], view: Dict[str, Any], paths: Paths, c
         for r in sorted(reqs, key=lambda x: x["id"]):
             rt = tasks_for_requirement(tasks, r)
             vs = ver.get(r["id"], [])
-            state = "verified" if any(v.get("verdict") == "verified" or v.get("result") == "pass" for v in vs) else ("has-evidence" if vs else "unverified")
+            latest = latest_verification({"verification": vs}).get(r["id"])
+            state = "verified" if is_verified(latest) else (f"not verified (latest: {latest.get('verdict') or latest.get('result')})" if latest else "unverified")
             L.append(f"### {r['id']} ({r.get('priority', 'P2')}) — {state}")
             L.append("")
             L.append(r.get("statement", ""))
@@ -1450,8 +1598,7 @@ def feature_slug(name: str) -> str:
 
 
 def feature_dirs(repo: Path) -> List[str]:
-    specs = repo / "specs"
-    return sorted(d.name for d in specs.iterdir() if d.is_dir()) if specs.is_dir() else []
+    return sorted(feature_paths(repo))
 
 
 def feature_alias_map(repo: Path, extra: Optional[str] = None) -> Dict[str, str]:
@@ -1467,9 +1614,9 @@ def feature_alias_map(repo: Path, extra: Optional[str] = None) -> Dict[str, str]
 
 
 def feature_marker(repo: Path, feature: str, rid: str) -> str:
-    """The qualified marker to write in a test: `<slug>/SR-###`, or `<dir>/SR-###` when the slug is shared."""
-    slug = feature_slug(feature)
-    return f"{slug if feature_alias_map(repo, feature).get(_norm_name(slug)) == feature else feature}/{rid}"
+    """The qualified marker converge prints: `<feature-dir>/SR-###`. The full name stays unique when a later
+    feature shares the slug; the slug form (`rag-assistant/SR-001`) is still read while it is unique."""
+    return f"{feature}/{rid}"
 
 
 def resolve_qualifier(q: str, aliases: Dict[str, str]) -> Optional[str]:
@@ -1488,8 +1635,8 @@ def requirement_index(repo: Path) -> Dict[str, List[str]]:
     """SR id → feature directories whose model defines it. SR ids are feature-local, so one number may belong to
     several features. Read once per scan; an unreadable sibling model is skipped, never fatal."""
     out: Dict[str, List[str]] = {}
-    for name in feature_dirs(repo):
-        mp = repo / "specs" / name / "threat-model.yaml"
+    for name, d in feature_paths(repo).items():
+        mp = d / MODEL_FILE
         if not mp.exists():
             continue
         try:
@@ -1534,6 +1681,53 @@ def evidence_markers(cfg: Dict[str, Any]) -> List[str]:
     return ["SR-"] if markers is None else [str(m) for m in markers if str(m).strip()]
 
 
+# What may join two ids of one marker: `delivery/SR-001, SR-002`, `… SR-001 and SR-002`, `…_sr_001_and_sr_002`.
+MARKER_JOIN_RE = re.compile(r"[\s,;&+|/_-]*(?:(?:and|or|und)[\s,;&+|/_-]*)?", re.I)
+
+
+def marker_pattern(markers: List[str]) -> "re.Pattern[str]":
+    """Any requirement id in a configured spelling (SR-001, SR_001, SR001, sr-001), optionally qualified by a
+    feature name and '/' or '_': rag-assistant/SR-001, 007-rag-assistant/SR_001, test_rag_assistant_sr_001."""
+    ids = "|".join(re.escape(m.rstrip("-_")) + r"[-_]?\d+(?!\d)" for m in markers)
+    # The qualifier never contains an id itself, so `SR-001/SR-002` is two markers, not one qualified by `SR-001`.
+    q = r"(?P<q>(?!(?:" + ids + r"))[A-Za-z0-9](?:(?!(?:" + ids + r"))[A-Za-z0-9._-])*?)"
+    return re.compile(r"(?<![A-Za-z0-9])(?:" + q + r"[/_])?(?P<id>" + ids + ")", re.I)
+
+
+def marker_owners(content: str, pat: "re.Pattern[str]", number: str, aliases: Dict[str, str],
+                  definers: Optional[Set[str]] = None) -> Tuple[Set[str], bool, Optional[str]]:
+    """Features the markers of requirement `number` in `content` name, whether a bare one remains, and the
+    feature a bare one is inferred to belong to.
+
+    A marker names a feature by its own qualifier, or by the qualifier of the id it is joined to
+    (`delivery/SR-001 and SR-002`). A bare marker left over is inferred to belong to the file's feature when every
+    qualified marker in the file names the same one, and that feature defines the id (`definers`, when given).
+    An inference is a hint for the judge, never evidence by itself."""
+    named: Set[str] = set()
+    bare = False
+    context: Set[str] = set()
+    last_owner, last_end = None, -1
+    for m in pat.finditer(content):
+        owner = resolve_qualifier(m.group("q"), aliases) if m.group("q") else None
+        if owner:
+            context.add(owner)
+        elif last_owner and last_end >= 0:
+            gap = content[last_end:m.start("id")]
+            if "\n" not in gap and len(gap) <= 16 and MARKER_JOIN_RE.fullmatch(gap):
+                owner = last_owner
+        last_owner, last_end = owner, m.end()
+        if re.search(r"(\d+)$", m.group("id")).group(1) != number:
+            continue
+        if owner:
+            named.add(owner)
+        else:
+            bare = True
+    inferred = None
+    if bare and len(context) == 1 and (definers is None or context <= definers):
+        inferred = next(iter(context))
+    return named, bare, inferred
+
+
 def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[str],
                   feature: Optional[str] = None, other_features: Sequence[str] = ()) -> Dict[str, Any]:
     """Test files that mention `rid`. A qualified marker (`rag-assistant/SR-001`, `test_rag_assistant_sr_001`)
@@ -1542,14 +1736,13 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
     dirs = (cfg.get("verification") or {}).get("test_dirs") or ["tests", "test", "spec", "__tests__"]
     markers = evidence_markers(cfg)
     hits: List[str] = []
+    inferred_hits: List[Dict[str, Any]] = []
     ambiguous: List[Dict[str, Any]] = []
     foreign: List[Dict[str, Any]] = []
     number = rid.split("-", 1)[1]
     aliases = feature_alias_map(repo, feature)
-    # Accept every configured spelling of the id: SR-001, SR_001, SR001, sr-001 …, optionally qualified with a
-    # feature name and '/' or '_': rag-assistant/SR-001, 007-rag-assistant/SR_001, test_rag_assistant_sr_001.
-    ids = "|".join(re.escape(m.rstrip("-_")) + r"[-_]?" + re.escape(number) + r"(?!\d)" for m in markers)
-    pat = re.compile(r"(?:(?P<q>[A-Za-z0-9][A-Za-z0-9._-]*?)[/_])?(?:" + ids + ")", re.I)
+    pat = marker_pattern(markers)
+    definers = ({feature} if feature else set()) | set(other_features)
     for d in dirs if markers else []:
         base = repo / d
         if not base.is_dir():
@@ -1563,16 +1756,15 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
                 content = p.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            named, bare = set(), False
-            for m in pat.finditer(content):
-                owner = resolve_qualifier(m.group("q"), aliases) if m.group("q") else None
-                if owner:
-                    named.add(owner)
-                else:
-                    bare = True
+            named, bare, inferred = marker_owners(content, pat, number, aliases, definers)
             rel = p.relative_to(repo).as_posix()
             if feature and feature in named:
                 hits.append(rel)
+            elif inferred and other_features:
+                # Every qualified marker in the file names one feature: its bare id is that feature's, probably.
+                (inferred_hits if inferred == feature else foreign).append(
+                    {"path": rel, "inferred_from": "file context"} if inferred == feature
+                    else {"path": rel, "features": [inferred]})
             elif bare and other_features:
                 ambiguous.append({"path": rel, "also_defined_in": list(other_features)})
             elif bare:
@@ -1581,7 +1773,8 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
                 foreign.append({"path": rel, "features": sorted(named)})
     tp = [{"path": t, "exists": (repo / t).exists()} for t in touchpoints]
     out = {"test_files": sorted(hits), "ambiguous_test_files": sorted(ambiguous, key=lambda a: a["path"]),
-           "other_feature_test_files": sorted(foreign, key=lambda a: a["path"]), "touchpoints": tp}
+           "other_feature_test_files": sorted(foreign, key=lambda a: a["path"]),
+           "inferred_test_files": sorted(inferred_hits, key=lambda a: a["path"]), "touchpoints": tp}
     if feature:
         out["marker"] = feature_marker(repo, feature, rid) if markers else None
     return out
@@ -1661,6 +1854,7 @@ def next_task_id(tasks: List[Dict[str, Any]], tasks_text: str) -> int:
     return (max(ids) + 1) if ids else 1
 
 
+VERDICT_KEYS = {"requirement", "verdict", "method", "evidence", "result", "justification"}
 RESULT_FOR_VERDICT = {"verified": "pass", "implemented-unverified": "inconclusive", "partial": "partial", "missing": "fail"}
 
 
@@ -1672,6 +1866,16 @@ def latest_verification(model: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         if rid and (rid not in latest or str(v.get("verified_at", "")) >= str(latest[rid].get("verified_at", ""))):
             latest[rid] = v
     return latest
+
+
+def is_verified(entry: Optional[Dict[str, Any]]) -> bool:
+    """Whether a verification entry passes. An explicit `verdict` decides; `result: pass` counts only in older
+    entries that carry no verdict."""
+    if not entry:
+        return False
+    if entry.get("verdict"):
+        return entry["verdict"] == "verified"
+    return entry.get("result") == "pass"
 
 
 def evidence_path(pointer: Any) -> str:
@@ -1701,12 +1905,22 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
     existing_ids = {v.get("id") for v in model.get("verification") or []}
     results: Dict[str, Dict[str, Any]] = {}
     for v in verdicts:
+        if not isinstance(v, dict):
+            raise SystemExit(f"threatspec: verdict {v!r} is not a mapping")
+        extra = sorted(set(v) - VERDICT_KEYS)
+        if extra:
+            raise SystemExit(f"threatspec: verdict for {v.get('requirement')} has unknown key(s) {', '.join(extra)} "
+                             f"(allowed: {', '.join(sorted(VERDICT_KEYS))}); an unquoted ': ' or ',' in free text "
+                             "splits it, so quote the justification")
         rid = v.get("requirement")
         if rid not in reqs:
             raise SystemExit(f"threatspec: verdict references unknown requirement {rid}")
         verdict = v.get("verdict")
         if verdict not in ("verified", "implemented-unverified", "partial", "missing"):
             raise SystemExit(f"threatspec: invalid verdict '{verdict}' for {rid}")
+        if v.get("result") and (v["result"] == "pass") != (verdict == "verified"):
+            raise SystemExit(f"threatspec: {rid}: result '{v['result']}' contradicts verdict '{verdict}' "
+                             "(only a verified requirement passes; omit `result` to derive it)")
         if verdict == "verified" and not v.get("evidence"):
             raise SystemExit(f"threatspec: {rid} cannot be 'verified' without an evidence pointer")
         if verdict == "verified" and paths.feature is not None:
@@ -1785,7 +1999,7 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
     not_verified = [r for r, v in results.items() if v.get("verdict") != "verified"]
     risk_accepted = sorted(r for r in not_verified if covered_by_decision(r))
     unverified = [r for r in not_verified if r not in risk_accepted]
-    recorded_hashes = {x.get("path"): x.get("sha256") for x in (model.get("threatspec") or {}).get("sources") or []}
+    recorded_hashes = {k: v.get("sha256") for k, v in recorded_sources(model).items()}
     drift = [s["path"] + ("" if recorded_hashes.get(s["path"]) else " (never hashed: re-run the model command)")
              for s in sources_for(paths) if recorded_hashes.get(s["path"]) != s["sha256"]]
     converged = not open_blocking and not unverified and not expired and not drift
@@ -1800,12 +2014,11 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
         pending_reqs = [rid for rid in sorted(unverified) if rid not in open_conv["requirements"]]
         pending_threats = [t_id for t_id in open_blocking if t_id not in open_conv["threats"]]
         already_open = sorted(set(unverified) & set(open_conv["requirements"])) + [t for t in open_blocking if t in open_conv["threats"]]
-        unverified_to_append, open_blocking = pending_reqs, pending_threats
         tid = next_task_id(tasks, text)
         phase = next_phase_number(text)
         lines = ["", f"## Phase {phase}: Security Convergence", "",
                  f"**Purpose**: Close security gaps found by ThreatSpec converge on {stamp[:10]} (commit {commit}).", ""]
-        for rid in unverified_to_append:
+        for rid in pending_reqs:
             v = results[rid]
             req = reqs[rid]
             touch = sorted({p for m in req.get("mitigations") or [] for p in (index_by_id(mits).get(m, {}).get("attributes") or {}).get("touchpoints") or []})
@@ -1818,7 +2031,7 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
             lines.append(f"- [ ] T{tid:03d} [{rid}] {what} {rid} ({statement}){where}{mark} [converge: {v.get('verdict')}{why}]")
             appended.append(f"T{tid:03d}")
             tid += 1
-        for t_id in open_blocking:
+        for t_id in pending_threats:  # open_blocking stays the full list: it feeds the scoreboard
             lines.append(f"- [ ] T{tid:03d} [threatspec] Mitigate or decide open blocking threat `{t_id}` in threat-model.yaml")
             appended.append(f"T{tid:03d}")
             tid += 1
@@ -1829,7 +2042,8 @@ def converge_apply(paths: Paths, cfg: Dict[str, Any], verdicts_path: Path, commi
     write_text(paths.model, dump_yaml(model))
 
     summary = {
-        "feature": paths.feature.name if paths.feature else None, "commit": commit, "timestamp": stamp,
+        "feature": paths.feature.name if paths.feature else None, "feature_source": FEATURE_SOURCE["how"],
+        "commit": commit, "timestamp": stamp,
         "status": "CONVERGED" if converged else "NOT CONVERGED",
         "threats": {"total": len([t for t in model.get("threats") or [] if (t.get("attributes") or {}).get("status") != "retired"]),
                     "open_blocking": open_blocking},
@@ -1875,7 +2089,7 @@ def convergence_md(s: Dict[str, Any]) -> str:
 
 def scoreboard(s: Dict[str, Any]) -> str:
     r = s["requirements"]
-    lines = [f"Security Convergence — {s.get('feature')}", "",
+    lines = [f"Security Convergence — {s.get('feature')} (from {s.get('feature_source', '?')})", "",
              f"Threats (active)               {s['threats']['total']:>4}",
              f"  open blocking                {len(s['threats']['open_blocking']):>4}   {' '.join(s['threats']['open_blocking'])}".rstrip(),
              f"Security requirements          {r['total']:>4}",
@@ -1915,11 +2129,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     if p.model.exists() and not args.force:
         print(f"exists: {p.model}")
         return 0
-    baseline_cfg = (cfg.get("model") or {}).get("baseline")
-    baseline = None
-    if baseline_cfg and (p.repo / baseline_cfg).exists():
-        baseline = os.path.relpath(p.repo / baseline_cfg, p.feature)
-    model = empty_model(args.project_id or p.feature.name, args.name or p.feature.name, cfg.get("profiles") or ["stride"], baseline)
+    model = empty_model(args.project_id or p.feature.name, args.name or p.feature.name, cfg.get("profiles") or ["stride"],
+                        default_extends(p, cfg))
     model["threatspec"]["sources"] = sources_for(p)
     write_text(p.model, dump_yaml(model))
     print(f"created: {p.model}")
@@ -1927,11 +2138,18 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    path = Path(args.model)
+    if args.model:
+        path = Path(args.model)
+    else:
+        p = get_paths(args)
+        if not p.feature:
+            raise SystemExit("threatspec: no feature directory found; pass a model path or --feature-dir")
+        path = p.model
     model = load_model(path)
     baseline = load_baseline(model, path)
     errors = schema_validate(model)
-    errors += reference_errors(merged_view(model, baseline)) + baseline_conflicts(model, baseline)
+    errors += (reference_errors(merged_view(model, baseline)) + baseline_conflicts(model, baseline)
+               + baseline_missing(model, path))
     if args.json:
         print(json.dumps({"valid": not errors, "errors": errors}, indent=2))
     else:
@@ -1947,6 +2165,13 @@ def cmd_merge(args: argparse.Namespace) -> int:
         raise SystemExit("threatspec: no feature directory found; pass --feature-dir")
     cfg = load_config(p.repo)
     incoming = load_model(Path(args.incoming))
+    key_errors = unknown_key_errors(incoming, existing=load_model(p.model) if args.patch and p.model.exists() else None)
+    if key_errors:
+        for e in key_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        print(f"threatspec: {args.incoming} rejected, {len(key_errors)} unknown key(s); nothing was written. "
+              "Write free text in block style and quote it.", file=sys.stderr)
+        return 1
     removed: Set[str] = set()
     notes: List[str] = []
     if args.patch:
@@ -1962,12 +2187,14 @@ def cmd_merge(args: argparse.Namespace) -> int:
     else:
         if "remove" in incoming:
             raise SystemExit("threatspec: `remove:` is only valid in a patch; re-run with `merge --patch`")
-        existing = load_model(p.model) if p.model.exists() else empty_model(p.feature.name, p.feature.name, cfg.get("profiles") or ["stride"], None)
+        existing = load_model(p.model) if p.model.exists() else empty_model(
+            p.feature.name, p.feature.name, cfg.get("profiles") or ["stride"], default_extends(p, cfg))
     profiles = load_profiles((incoming.get("threatspec") or {}).get("profiles") or (existing.get("threatspec") or {}).get("profiles") or cfg.get("profiles") or ["stride"])
     merged, stats = merge_models(existing, incoming, p, profiles, removed, notes,
                                  record_sources=not args.patch or args.record_sources)
     baseline = load_baseline(merged, p.model)
-    errors = schema_validate(merged) + reference_errors(merged_view(merged, baseline)) + baseline_conflicts(merged, baseline)
+    errors = (schema_validate(merged) + reference_errors(merged_view(merged, baseline))
+              + baseline_conflicts(merged, baseline) + baseline_missing(merged, p.model))
     if errors and not args.allow_invalid:
         for e in errors:
             print(f"ERROR: {e}", file=sys.stderr)
@@ -1991,7 +2218,7 @@ def cmd_rehash(args: argparse.Namespace) -> int:
         raise SystemExit("threatspec: threat-model.yaml not found; run the model command first")
     model = load_model(p.model)
     ts = model.setdefault("threatspec", {})
-    recorded = {s.get("path"): s.get("sha256") for s in ts.get("sources") or []}
+    recorded = {k: v.get("sha256") for k, v in recorded_sources(model).items()}
     current = sources_for(p)
     changed = []
     for s in current:
@@ -2015,10 +2242,167 @@ def cmd_rehash(args: argparse.Namespace) -> int:
     return 0
 
 
+def configured_baseline(repo: Path, cfg: Dict[str, Any]) -> Optional[Path]:
+    value = (cfg.get("model") or {}).get("baseline")
+    return (repo / value) if value else None
+
+
+def default_extends(p: Paths, cfg: Dict[str, Any]) -> Optional[str]:
+    """`extends` for a new feature model: the configured baseline, relative to the feature, once it exists."""
+    base = configured_baseline(p.repo, cfg)
+    return os.path.relpath(base, p.feature).replace(os.sep, "/") if base and base.exists() and p.feature else None
+
+
+def rename_refs(obj: Any, renames: Dict[str, str]) -> Any:
+    """Replace every string equal to a renamed id. Ids are distinctive (`threat.…`, `asset.…`), so an exact
+    match is a reference."""
+    if isinstance(obj, dict):
+        return {k: rename_refs(v, renames) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [rename_refs(i, renames) for i in obj]
+    return renames.get(obj, obj) if isinstance(obj, str) else obj
+
+
+PROMOTABLE = STRUCTURE_LISTS + ("threats", "mitigations", "decisions")
+
+
+def baseline_promote(model: Dict[str, Any], baseline: Dict[str, Any], ids: Sequence[str]
+                     ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, str], List[str]]:
+    """Move entries from a feature model into the baseline. Returns (model, baseline, renames, errors).
+
+    Promotable: trust zones, assets, components, dataflows, threats, mitigations, decisions, actors, and
+    `disposition:<technique>` (`disposition:*` for all). Requirements and verification stay in the feature:
+    tasks and evidence are per feature. An entry identical to the baseline's is dropped from the feature; a
+    different one under the same id is renamed `<id>-2`, `<id>-3`, … and every reference follows."""
+    model, baseline = copy.deepcopy(model), copy.deepcopy(baseline)
+    errors: List[str] = []
+    renames: Dict[str, str] = {}
+    mts, bts = model.setdefault("threatspec", {}), baseline.setdefault("threatspec", {})
+    taken = {i.get("id") for k in ENTITY_LISTS for i in (model.get(k) or []) + (baseline.get(k) or [])}
+    taken |= {a.get("id") for a in (mts.get("actors") or []) + (bts.get("actors") or [])}
+    moves: List[Tuple[str, Dict[str, Any]]] = []
+    wanted = list(dict.fromkeys(str(i) for i in ids))
+    if "disposition:*" in wanted:
+        wanted.remove("disposition:*")
+        wanted = list(dict.fromkeys(wanted + [f"disposition:{d.get('technique')}" for d in mts.get("dispositions") or []]))
+    for rid in wanted:
+        if rid.startswith("disposition:"):
+            tech = rid.split(":", 1)[1]
+            d = next((x for x in mts.get("dispositions") or [] if x.get("technique") == tech), None)
+            if d is None:
+                errors.append(f"promote: the feature records no disposition for '{tech}'")
+                continue
+            have = next((x for x in bts.get("dispositions") or [] if x.get("technique") == tech), None)
+            if have is not None and have != d:
+                errors.append(f"promote: the baseline already records '{tech}' as {have.get('disposition')}; "
+                              "edit the baseline or drop the feature's disposition")
+                continue
+            mts["dispositions"] = [x for x in mts["dispositions"] if x is not d]
+            if have is None:
+                bts.setdefault("dispositions", []).append(d)
+            continue
+        key = next((k for k in PROMOTABLE if rid in index_by_id(model.get(k))), None)
+        if key is None and rid in index_by_id(mts.get("actors")):
+            key = "actors"
+        if key is None:
+            stays = "requirements and verification stay feature-local" if rid.startswith(("SR-", "verification.")) else "no such entry in the feature model"
+            errors.append(f"promote: '{rid}' cannot be promoted ({stays})")
+            continue
+        moves.append((key, next(i for i in (mts["actors"] if key == "actors" else model[key]) if i.get("id") == rid)))
+    def as_promoted(key: str, item: Dict[str, Any]) -> Dict[str, Any]:
+        item = copy.deepcopy(item)
+        if key == "mitigations":  # the requirement → mitigation link lives on the feature's requirement
+            (item.get("attributes") or {}).pop("requirements", None)
+        return item
+
+    for key, item in moves:
+        pool = bts.get("actors") if key == "actors" else baseline.get(key)
+        have = index_by_id(pool).get(item["id"])
+        if have is not None and have != as_promoted(key, item):
+            n = 2
+            while f"{item['id']}-{n}" in taken:
+                n += 1
+            renames[item["id"]] = f"{item['id']}-{n}"
+            taken.add(renames[item["id"]])
+    model = rename_refs(model, renames)
+    mts = model["threatspec"]
+    for key, item in moves:
+        new_id = renames.get(item["id"], item["id"])
+        holder = mts if key == "actors" else model
+        moved = next(i for i in holder[key] if i.get("id") == new_id)
+        holder[key] = [i for i in holder[key] if i is not moved]
+        moved = as_promoted(key, moved)
+        target = bts if key == "actors" else baseline
+        if new_id not in index_by_id(target.get(key)):
+            target.setdefault(key, []).append(moved)
+    for e in reference_errors(baseline):
+        errors.append(f"promote: the baseline would reference a feature entry ({e}); promote that entry too")
+    return model, baseline, renames, errors
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    explicit_repo = getattr(args, "repo", None)
+    repo = Path(explicit_repo).resolve() if explicit_repo else find_repo_root(Path.cwd())
+    cfg = load_config(repo)
+    base = configured_baseline(repo, cfg)
+    if base is None:
+        raise SystemExit("threatspec: model.baseline is not configured in threatspec-config.yml")
+    rel = base.relative_to(repo).as_posix() if base.is_relative_to(repo) else str(base)
+    if args.action == "init":
+        if base.exists() and not args.force:
+            print(f"exists: {rel}")
+        else:
+            model = empty_model(repo.name, f"{repo.name} baseline", cfg.get("profiles") or ["stride"], None)
+            model["threatspec"].pop("extends")
+            write_text(base, dump_yaml(model))
+            print(f"created: {rel}")
+        if args.link:
+            for name, d in feature_paths(repo).items():
+                mp = d / MODEL_FILE
+                if not mp.exists():
+                    continue
+                m = load_model(mp)
+                if not (m.get("threatspec") or {}).get("extends"):
+                    m.setdefault("threatspec", {})["extends"] = os.path.relpath(base, d).replace(os.sep, "/")
+                    write_text(mp, dump_yaml(m))
+                    print(f"linked: {name}")
+        return 0
+    p = get_paths(args)
+    if not p.feature or not p.model.exists():
+        raise SystemExit("threatspec: threat-model.yaml not found; run the model command first")
+    if not base.exists():
+        raise SystemExit(f"threatspec: {rel} does not exist; run `baseline init` first")
+    model = load_model(p.model)
+    linked = baseline_path(model, p.model)
+    if linked and linked.resolve() != base.resolve():
+        raise SystemExit(f"threatspec: the feature extends {model['threatspec']['extends']}, not {rel}")
+    model, baseline, renames, errors = baseline_promote(model, load_model(base), args.ids)
+    model["threatspec"]["extends"] = model["threatspec"].get("extends") or os.path.relpath(base, p.feature).replace(os.sep, "/")
+    errors += reference_errors(merged_view(model, baseline)) + baseline_conflicts(model, baseline)
+    if errors:
+        for e in errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        print(f"threatspec: promote rejected, {len(errors)} error(s); nothing was written", file=sys.stderr)
+        return 1
+    for old, new in sorted(renames.items()):
+        print(f"renamed: {old} → {new} (the baseline already has a different {old})")
+    if args.dry_run:
+        print(dump_yaml(baseline))
+        return 0
+    write_text(base, dump_yaml(baseline))
+    write_text(p.model, dump_yaml(model))
+    print(f"promoted to {rel}: {', '.join(args.ids)}")
+    return 0
+
+
 def cmd_techniques(args: argparse.Namespace) -> int:
     names = [n.strip() for n in (args.profiles or "").split(",") if n.strip()]
     if not names:
-        p = get_paths(args)
+        try:
+            p = get_paths(args)
+        except SystemExit:  # needs no feature: a stale feature.json must not stop it
+            explicit_repo = getattr(args, "repo", None)
+            p = Paths(Path(explicit_repo).resolve() if explicit_repo else find_repo_root(Path.cwd()), None)
         if p.feature and p.model.exists():
             names = (load_model(p.model).get("threatspec") or {}).get("profiles") or []
         names = names or load_config(p.repo).get("profiles") or ["stride"]
@@ -2121,14 +2505,23 @@ def cmd_converge_apply(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="threatspec", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--repo", help="Repository root (default: auto-detect from cwd)")
-    ap.add_argument("--feature-dir", help="Feature directory (default: SPECIFY_FEATURE, current branch, or newest spec)")
+    repo_help = "Repository root (default: auto-detect from cwd)"
+    feature_help = ("Feature directory (default: SPECIFY_FEATURE_DIRECTORY, .specify/feature.json, SPECIFY_FEATURE, "
+                    "branch name, newest spec)")
+    ap.add_argument("--repo", help=repo_help)
+    ap.add_argument("--feature-dir", help=feature_help)
+    # The same options after the subcommand; SUPPRESS keeps a value given before it.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--repo", default=argparse.SUPPRESS, help=repo_help)
+    common.add_argument("--feature-dir", default=argparse.SUPPRESS, help=feature_help)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    _add_parser = sub.add_parser
+    sub.add_parser = lambda *a, **k: _add_parser(*a, parents=[common], **k)  # type: ignore[method-assign]
 
     s = sub.add_parser("paths", help="Resolve artifact paths"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_paths)
     s = sub.add_parser("init", help="Create an empty threat model"); s.add_argument("--project-id"); s.add_argument("--name")
     s.add_argument("--force", action="store_true"); s.set_defaults(fn=cmd_init)
-    s = sub.add_parser("validate", help="Validate a model file"); s.add_argument("model"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_validate)
+    s = sub.add_parser("validate", help="Validate a model file (default: the feature's threat-model.yaml)"); s.add_argument("model", nargs="?"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_validate)
     s = sub.add_parser("merge", help="Merge an incoming model into the feature model"); s.add_argument("--incoming", required=True)
     s.add_argument("--patch", action="store_true", help="Incoming is a partial document keyed by id (RFC 7396 per entry, optional `remove:` list)")
     s.add_argument("--record-sources", action="store_true",
@@ -2136,6 +2529,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true"); s.add_argument("--allow-invalid", action="store_true"); s.set_defaults(fn=cmd_merge)
     s = sub.add_parser("rehash", help="Re-record spec.md/plan.md hashes after an edit that left the model valid")
     s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_rehash)
+    s = sub.add_parser("baseline", help="Create the project baseline, or promote feature entries into it")
+    bsub = s.add_subparsers(dest="action", required=True)
+    b = bsub.add_parser("init", help="Write an empty project model at model.baseline", parents=[common])
+    b.add_argument("--force", action="store_true", help="Overwrite an existing baseline")
+    b.add_argument("--link", action="store_true", help="Set `extends` in every feature model that has none")
+    b = bsub.add_parser("promote", help="Move structure, threats, mitigations, decisions, actors, or "
+                        "disposition:<technique> (disposition:* for all) from the feature into the baseline", parents=[common])
+    b.add_argument("ids", nargs="+"); b.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("techniques", help="List profile surfaces, techniques, and mitigation patterns")
     s.add_argument("--profiles", "--profile", dest="profiles", help="Comma-separated profile ids (default: the feature model's, then config, then stride)")
     s.add_argument("--format", choices=["md", "json"], default="md"); s.add_argument("--output"); s.set_defaults(fn=cmd_techniques)

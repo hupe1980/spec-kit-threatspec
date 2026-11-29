@@ -140,12 +140,14 @@ Outside its feature, a requirement is identified as `<feature-dir>/SR-###`, e.g.
 | Marker in a test file | Counts as evidence for |
 |---|---|
 | `SR-001` (bare) | the feature that defines `SR-001`, if no other feature does. If several do, the file is reported under `ambiguous_test_files` and is not evidence. |
-| `rag-assistant/SR-001`, `007-rag-assistant/SR-001`, `@pytest.mark.sr("rag-assistant/SR-001")` | that feature only |
+| `007-rag-assistant/SR-001`, `rag-assistant/SR-001`, `@pytest.mark.sr("007-rag-assistant/SR-001")` | that feature only |
 | `test_rag_assistant_sr_001` (identifier form) | that feature only |
+| `007-rag-assistant/SR-001 and SR-002`, `…/SR-001, SR-002`, `test_rag_assistant_sr_001_and_sr_002` | that feature, for every joined id |
+| bare `SR-002` in a file whose qualified markers all name one feature that defines `SR-002` | nothing: listed under `inferred_test_files` for that feature, not as ambiguous; the judge may cite it |
 
 The qualifier is the feature directory or its slug (the name without the numeric or timestamp prefix), joined by `/` or `_`, compared without regard to case or to `-`, `_`, `.`. A slug shared by two features (`003-auth`, `009-auth`) does not qualify; use the full directory name. A qualifier that names no feature (as in `docs/SR-001` or `test_sr_001`) is ignored and the marker counts as bare.
 
-`converge-scan` reports the form to use as `evidence.marker` and lists files marked only for other features under `evidence.other_feature_test_files`; remediation tasks name the marker, and `converge-apply` rejects a `verified` verdict whose evidence pointer (`path::test`, `path:line`, `path#L…`) is an ambiguous file or another feature's file. CamelCase identifiers (`TestRagAssistantSR001`) are not recognised as qualified; use a comment. Bare markers keep working while the number is not shared; new tests should be qualified from the start, which the companion preset's tasks instruction asks for.
+`converge-scan` reports the form to use as `evidence.marker` (always the full directory name, which stays unique when a later feature shares the slug) and lists files marked only for other features under `evidence.other_feature_test_files`; remediation tasks name the marker, and `converge-apply` rejects a `verified` verdict whose evidence pointer (`path::test`, `path:line`, `path#L…`) is an ambiguous file or another feature's file. CamelCase identifiers (`TestRagAssistantSR001`) are not recognised as qualified; use a comment. Bare markers keep working while the number is not shared; new tests should be qualified from the start, which the companion preset's tasks instruction asks for.
 
 ## Exclusions
 
@@ -160,7 +162,15 @@ A spec key entity listed here is deliberately out of the model, and check C8 ski
 
 ## Baseline inheritance
 
-`threatspec.extends` may point at a project-level model (by convention `.specify/memory/threat-model.yaml`). Entities from the baseline are visible for reference resolution and rendering; the feature model wins on id clashes, except for requirements: baseline `SR-###` ids are shared by every feature, so a feature requirement that reuses a baseline id is a C2 error. Ids defined by other features are not visible and may repeat (see [Requirement id scope](#requirement-id-scope)). The baseline is never written by feature commands.
+`threatspec.extends` points at the project model configured as `model.baseline` (default `.specify/memory/threat-model.yaml`), relative to the feature or to the repository root. Baseline entities and dispositions are visible for reference resolution, rendering, and coverage; the feature wins on id clashes, except for requirements: baseline `SR-###` ids are shared by every feature, so a feature requirement that reuses one is a C2 error, and so is an `extends` that names a missing file. An inherited not-applicable disposition is still checked against the feature's own surfaces (C11). Ids defined by other features are not visible and may repeat (see [Requirement id scope](#requirement-id-scope)).
+
+```bash
+threatspec.sh baseline init --link                     # write the baseline; set extends in feature models that have none
+threatspec.sh baseline promote --feature-dir specs/007-rag-assistant tz.internal actor.employee disposition:model-supply-chain
+threatspec.sh baseline promote --feature-dir specs/007-rag-assistant 'disposition:*' --dry-run
+```
+
+`promote` moves trust zones, assets, components, dataflows, threats, mitigations, decisions, actors, and dispositions. Requirements and verification stay in the feature. An entry identical to the baseline's is dropped from the feature; a different one under the same id is renamed `<id>-2` and its references follow. A promotion that would leave the baseline referencing a feature-only entry is refused and names it. Model commands never write the baseline.
 
 ## Patch documents
 

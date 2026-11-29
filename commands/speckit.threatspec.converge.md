@@ -64,7 +64,7 @@ Run from the repository root (bash, or the `.ps1` wrapper under `scripts/powersh
 .specify/extensions/threatspec/scripts/bash/threatspec.sh paths --json
 ```
 
-The engine picks the feature in this order: `--feature-dir` (pass it before the subcommand), `$SPECIFY_FEATURE`, the current git branch name under `specs/`, the newest `specs/*/spec.md`. `FEATURE_SOURCE` in the output says which one applied; state it in your report. If the project has several features and the user did not name one, confirm the resolved feature before continuing.
+The engine picks the feature in Spec Kit's order: `--feature-dir <dir>` (before or after the subcommand), `$SPECIFY_FEATURE_DIRECTORY`, `.specify/feature.json`, then `$SPECIFY_FEATURE`, the git branch name, the newest spec. A directory named by the first three must exist; the engine stops rather than fall back. `FEATURE_SOURCE` in the output says which one applied; state it in your report. If the project has several features and the user did not name one, confirm the resolved feature before continuing.
 
 STOP with a clear message if `FEATURE_DIR` is null (`__SPECKIT_COMMAND_SPECIFY__`), `EXISTS.model` is false (`__SPECKIT_COMMAND_THREATSPEC_MODEL__`), or `EXISTS.tasks` is false (`__SPECKIT_COMMAND_TASKS__`). This command is meant to run after `__SPECKIT_COMMAND_IMPLEMENT__`; if no task in `tasks.md` is checked, warn that convergence will report everything as missing and ask whether to continue.
 
