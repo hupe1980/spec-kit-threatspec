@@ -9,3 +9,5 @@ __pycache__/
 
 # Zola build output
 /site/public/
+
+.DS_Store
