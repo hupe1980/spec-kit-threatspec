@@ -1,6 +1,6 @@
 +++
-title = "Design: positioning, bets, roadmap"
-description = "ThreatSpec's positioning against other Spec Kit security extensions, its core design bets, decisions taken, the roadmap, and the landscape of related tools."
+title = "Design: positioning and bets"
+description = "ThreatSpec's positioning against other Spec Kit security extensions, its core design bets, decisions taken, and the landscape of related tools."
 weight = 50
 template = "docs-page.html"
 +++
@@ -34,7 +34,7 @@ Shostack's four questions map onto the SDD lifecycle. Spec Kit answers the first
 
 ## Decisions taken
 
-- The companion preset ships in v0.1 rather than later; it is small and removes the only ambiguity in core integration.
+- The companion preset ships with the extension; it is small and removes the only ambiguity in core integration.
 - The project baseline model lives in `.specify/memory/threat-model.yaml`, mirroring the constitution.
 - `SR-###` ids are feature-local, like `FR-###`. Features are built on parallel branches and merged later, so a project-wide sequence cannot be maintained; cross-feature references use `<feature-dir>/SR-###`.
 - The default severity matrix is 3×3 with a critical tier; likelihood and impact are OTM-style 0–100 integers.
@@ -42,13 +42,9 @@ Shostack's four questions map onto the SDD lifecycle. Spec Kit answers the first
 - `spec.md` is hashed with the managed SR block removed, so ThreatSpec's own render never counts as drift, while unhashed sources block convergence.
 - Command prompts are self-contained (hook procedure repeated in each) and reference siblings only through `__SPECKIT_COMMAND_*__` tokens.
 
-## Roadmap
+## Out of scope
 
-**v0.2**: `ml` (MITRE ATLAS), `rag`, `privacy` (LINDDUN), `supply-chain` (SLSA) profiles; `bundle.yml` installing extension, preset, and workflow together; exporters (OTM file, Threat Dragon, STIX 2.1, Gherkin `.feature` files from SR acceptance); `review` (facilitated sign-off recorded in the model), `diff` (semantic diff of two model versions for PR review), `report` (cross-feature roll-up); agent runtime `events` guard mode; adversarial fixtures with injected instructions inside spec and code; version pins for the `uv run` fallback; rejection of `extends` paths outside the repository.
-
-**v0.3 ideas**: convergence report as an in-toto/SLSA attestation predicate; OSCAL control mapping for teams that need compliance cross-references.
-
-**Out of scope**: penetration testing, scanning engines, compliance management, dashboards, SaaS. Scanner output may be consumed as evidence; ThreatSpec does not become a scanner.
+penetration testing, scanning engines, compliance management, dashboards, SaaS. Scanner output may be consumed as evidence; ThreatSpec does not become a scanner.
 
 ## Landscape (September 2026)
 

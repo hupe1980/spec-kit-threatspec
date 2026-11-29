@@ -7,7 +7,7 @@ branding:
 
 inputs:
   feature-dir:
-    description: "Feature directory to check (e.g. specs/007-rag-assistant). Default: auto-detect (SPECIFY_FEATURE, branch name, newest spec)."
+    description: "Feature directory to check (e.g. specs/007-rag-assistant). Default: auto-detect (SPECIFY_FEATURE_DIRECTORY, .specify/feature.json, SPECIFY_FEATURE, branch name, newest spec)."
     required: false
     default: ""
   format:

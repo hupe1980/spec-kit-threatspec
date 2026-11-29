@@ -15,9 +15,8 @@ profiles:
 enforcement: warn
 
 severity:
-  # default: 3×3 likelihood × impact with a critical tier (high × high)
-  matrix: default
-  # Severities that block convergence while any matching threat is open
+  # Severities that block convergence while any matching threat is open. The likelihood × impact matrix
+  # comes from the stride profile.
   block_on: [critical]
 
 risk_acceptance:
@@ -38,7 +37,9 @@ verification:
   # Scanner outputs that converge may cite as evidence (never as judgment)
   scanners: []
   # How tests reference requirements (substring searched in test files). SR ids are feature-local: where
-  # several features define the same id, qualify the marker in the test, e.g. rag-assistant/SR-001
+  # several features define the same id, qualify the marker in the test, e.g. 007-rag-assistant/SR-001.
+  # [] keeps planning ids out of tracked files: evidence then comes from test paths named in [SR-###] tasks
+  # and requirements[].evidence, and remediation tasks ask to name the test path instead of marking it.
   evidence_markers: ["SR-"]
-  # Directories searched for evidence
-  test_dirs: [tests, test, spec, __tests__]
+  # Directories searched for evidence (fuzz targets and benchmarks count)
+  test_dirs: [tests, test, spec, __tests__, fuzz, benches]

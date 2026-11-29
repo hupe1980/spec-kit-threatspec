@@ -20,7 +20,7 @@ foreach ($py in @("python3", "python", "py")) {
 }
 
 if (Get-Command uv -ErrorAction SilentlyContinue) {
-    & uv run --quiet --with pyyaml --with jsonschema python $engine @args
+    & uv run --quiet --with 'pyyaml>=6,<7' --with 'jsonschema>=4,<5' python $engine @args
     exit $LASTEXITCODE
 }
 

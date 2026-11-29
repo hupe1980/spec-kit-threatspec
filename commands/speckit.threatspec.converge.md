@@ -64,7 +64,7 @@ Run from the repository root (bash, or the `.ps1` wrapper under `scripts/powersh
 .specify/extensions/threatspec/scripts/bash/threatspec.sh paths --json
 ```
 
-The engine picks the feature in this order: `--feature-dir` (pass it before the subcommand), `$SPECIFY_FEATURE`, the current git branch name under `specs/`, the newest `specs/*/spec.md`. `FEATURE_SOURCE` in the output says which one applied; state it in your report. If the project has several features and the user did not name one, confirm the resolved feature before continuing.
+The engine picks the feature in Spec Kit's order: `--feature-dir <dir>` (before or after the subcommand), `$SPECIFY_FEATURE_DIRECTORY`, `.specify/feature.json`, then `$SPECIFY_FEATURE`, the git branch name, the newest spec. A directory named by the first three must exist; the engine stops rather than fall back. `FEATURE_SOURCE` in the output says which one applied; state it in your report. If the project has several features and the user did not name one, confirm the resolved feature before continuing.
 
 STOP with a clear message if `FEATURE_DIR` is null (`__SPECKIT_COMMAND_SPECIFY__`), `EXISTS.model` is false (`__SPECKIT_COMMAND_THREATSPEC_MODEL__`), or `EXISTS.tasks` is false (`__SPECKIT_COMMAND_TASKS__`). This command is meant to run after `__SPECKIT_COMMAND_IMPLEMENT__`; if no task in `tasks.md` is checked, warn that convergence will report everything as missing and ask whether to continue.
 
@@ -75,7 +75,12 @@ mkdir -p "$FEATURE_DIR/security"
 .specify/extensions/threatspec/scripts/bash/threatspec.sh converge-scan --output "$FEATURE_DIR/security/converge-scan.json"
 ```
 
-Read the JSON. Per requirement it lists `statement`, `acceptance` scenarios, linked `mitigations`, `tasks` with done state, `existing_verification`, and `evidence` (`test_files` tied to this feature's SR id, `ambiguous_test_files` that use a bare id another feature also defines, `other_feature_test_files` marked for a different feature, `marker`: the qualified form tests should use, `null` when `verification.evidence_markers` is `[]`, `touchpoints` with existence flags). It also lists `open_threats`, `decisions`, the deterministic `check_findings`, the current `commit`, and the effective `config`.
+Read the JSON. Per requirement it lists `statement`, `method` (`test`, `scan`, `ci`, `review`, `manual`), `acceptance` scenarios, linked `mitigations`, `tasks` with done state, `existing_verification`, `records` (recorded runs, newest first, with `passed` and `current`: taken at this commit on a clean tree), and `evidence`:
+
+- `test_files`: files tied to this feature's id by a marker, or named as evidence by a task or the requirement's `evidence:` list (`named`).
+- `ambiguous_test_files`: a bare id another feature also defines. `other_feature_test_files`: marked for a different feature.
+- `inferred_test_files`: a bare id in a file whose other markers all name this feature; read it, it is not evidence by itself.
+- `marker`: the qualified form tests should use (`null` when `verification.evidence_markers` is `[]`); `touchpoints` with existence flags. It also lists `open_threats`, `decisions`, the deterministic `check_findings`, the current `commit`, and the effective `config`.
 
 If `config.verification.test_command` is non-empty (or `--run-tests` was given and a command is configured), run exactly that command once from the repository root, capture the summary lines, and treat per-test pass/fail as evidence. Do not run anything else.
 
@@ -86,7 +91,7 @@ For every requirement (or only those in `--only`), work through the acceptance s
 1. **Tests**: open each `evidence.test_files` entry (when `evidence.marker` is `null` the project keeps planning ids out of its code, so the list is empty by design: find the tests yourself under `config.verification.test_dirs` from the touchpoints and the acceptance scenarios, and never ask for a marker). Does a test set up the *given*, perform the *when*, and assert the *then* of at least one acceptance scenario? If every scenario is covered and the tests pass (you ran them, or you read assertions that would fail if the behaviour were absent) → `verified`, `method: test`, `evidence: path::test_name`. Never cite an `evidence.ambiguous_test_files` or `evidence.other_feature_test_files` entry: SR ids are feature-local, and a bare id in that file may belong to the feature named in `also_defined_in`. If such a file does cover this requirement, say so in `justification` and tell the user to qualify the marker as `evidence.marker`; the verdict stays as if the file did not exist (the engine rejects a `verified` verdict that cites it).
 2. **Touchpoints**: open the mitigation's touchpoint files. Is the control present, and is it called from the execution path the threat targets (a route, a handler, the agent loop)? Present, wired, but no test covers the scenarios → `implemented-unverified`, `method: review`, `evidence: path:line`.
 3. **Partial**: some acceptance scenario has no implementation at all (e.g. the delimiting exists but "the attempt is logged" does not), the control covers one path but not another, or the control exists but nothing calls it → `partial`, naming the missing piece in `justification`.
-4. **Scanner or review records**: `config.verification.scanners` output or a review record under `FEATURE_DIR/security/` covering the requirement → `verified` with `method: scan` or `review`.
+4. **Recorded runs**: a `records` entry that `passed` and is `current` proves a `scan` or `ci` requirement → `verified`, `method: scan` or `ci`, `evidence:` the record's path. A failed or stale record is `implemented-unverified` at best. A requirement with `method: scan` or `ci` is verified only this way; the engine rejects anything else. Review records under `FEATURE_DIR/security/` → `method: review`.
 5. Otherwise → `missing`, with one sentence on what you looked for and where.
 
 `partial` is judged against the acceptance scenarios, not against the wording of the statement. Do not upgrade a verdict because a task is checked or a comment claims the behaviour.
@@ -106,16 +111,30 @@ Write the verdicts to `FEATURE_DIR/security/verdicts.yaml`:
 verdicts:
   - requirement: SR-003
     verdict: verified                       # verified | implemented-unverified | partial | missing
-    method: test                            # test | review | scan | manual | evidence
+    method: test                            # test | review | scan | ci | manual | evidence
     evidence: tests/agent/test_prompt_injection.py::test_corpus_injection_blocked
     result: pass
-    justification: Test injects an instruction via the corpus and asserts no tool call and a logged event.
+    justification: "Test injects an instruction via the corpus and asserts no tool call and a logged event."
+  - requirement: SR-005
+    verdict: verified
+    method: scan
+    evidence: specs/007-rag-assistant/security/records/SR-005-20261129T101500Z.json
+    justification: "cargo deny: no advisories at this commit."
   - requirement: SR-004
     verdict: missing
     method: review
     evidence: none
     result: fail
-    justification: No rate limiting on POST /infer in src/api/routes.py; no test references SR-004.
+    justification: "No rate limiting on POST /infer in src/api/routes.py; no test references SR-004."
+```
+
+Quote every justification: an unquoted `: ` or `,` splits it, and `converge-apply` refuses unknown keys and a `result` that contradicts the `verdict`. `threatspec.sh fmt "$FEATURE_DIR/security/verdicts.yaml"` normalises the file.
+
+Recording a run is for the user or CI; suggest the command in your report, do not run it:
+
+```bash
+threatspec.sh record --requirement SR-005 -- cargo deny --format json check        # adapters: cargo-deny, cargo-mutants, none
+threatspec.sh record --requirement SR-008 --ci-url https://ci.example/run/812 --result pass
 ```
 
 ### 4. Record and converge

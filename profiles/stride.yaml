@@ -7,7 +7,7 @@
 profile:
   id: stride
   name: STRIDE per element
-  version: "0.2"
+  version: "0.3"
   foundation: "Shostack, Threat Modeling: Designing for Security (2014); Microsoft STRIDE; OWASP Top 10:2025 A03 and SLSA for third-party code"
 
 element_kinds: [actor, component, dataflow, datastore, trust-boundary]
@@ -45,6 +45,16 @@ techniques:
     surfaces: [authentication, network-boundary]
     cwes: [CWE-290]
     mitigations: [mutual-tls, signed-requests]
+  - id: integrity-check-mistaken-for-authentication
+    name: Checksum, CRC, or unkeyed hash trusted as proof of origin
+    category: Spoofing
+    applies_to: [dataflow]
+    surfaces: []
+    cwes: [CWE-290, CWE-345]
+    mitigations: [message-integrity, signed-requests]
+    hints:
+      - "Anyone who can write the message can recompute a CRC or a plain hash; only a key or a signature proves origin."
+      - "Does any acceptance scenario change the length (an insertion before the tag, truncation, extension), not only flip a bit?"
   - id: data-tampering-in-transit
     name: Modification of data in transit
     category: Tampering
@@ -52,6 +62,8 @@ techniques:
     surfaces: [network-boundary]
     cwes: [CWE-319]
     mitigations: [tls-everywhere, message-integrity]
+    hints:
+      - "For an authenticated format, does any acceptance scenario change the length (an insertion before the tag, truncation), not only flip a bit?"
   - id: data-tampering-at-rest
     name: Unauthorized modification of stored data
     category: Tampering
@@ -60,11 +72,11 @@ techniques:
     cwes: [CWE-284]
     mitigations: [least-privilege-storage, integrity-checks]
   - id: injection
-    name: Injection through untrusted input (SQL, command, template, path)
+    name: Injection through untrusted input (SQL, command, template, path, log lines, terminal control sequences)
     category: Tampering
     applies_to: [component, dataflow]
     surfaces: [external-input]
-    cwes: [CWE-74, CWE-89, CWE-78]
+    cwes: [CWE-74, CWE-89, CWE-78, CWE-117, CWE-150]
     mitigations: [input-validation, parameterized-queries, output-encoding]
   - id: dependency-compromise
     name: Compromised, typosquatted, vulnerable, or unpinned third-party dependency

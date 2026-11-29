@@ -301,7 +301,11 @@ def test_converge_apply_leaves_model_untouched_when_task_append_fails(engine, ra
 
 
 def _sibling_feature_with(rag_repo, rid, name="008-billing"):
-    """A second feature that reuses `rid`: SR ids are feature-local, so this is legitimate."""
+    """A second feature that reuses `rid`: SR ids are feature-local, so this is legitimate. The fixture's task
+    T012 names the shared test file, which would make it this feature's evidence; drop that, so the marker decides."""
+    tasks = rag_repo / "specs" / "007-rag-assistant" / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace(" in tests/agent/test_prompt_injection.py", ""),
+                     encoding="utf-8")
     d = rag_repo / "specs" / name
     d.mkdir(parents=True)
     (d / "threat-model.yaml").write_text(yaml.safe_dump({"requirements": [{"id": rid, "statement": "x"}]}),
@@ -356,7 +360,7 @@ def test_identifier_form_qualifier_and_longest_alias(engine, rag_repo, rag_featu
     ev = engine.find_evidence(rag_repo, "SR-001", engine.load_config(rag_repo), [], feature=rag_feature.name,
                               other_features=["008-billing", "009-assistant"])
     assert ev["test_files"] == ["tests/agent/test_ident.py"]
-    assert ev["marker"] == "rag-assistant/SR-001"
+    assert ev["marker"] == "007-rag-assistant/SR-001"
 
 
 def test_shared_slug_needs_the_full_directory_name(engine, rag_repo, rag_feature):
@@ -386,7 +390,7 @@ def test_converge_apply_rejects_ambiguous_evidence(engine, rag_repo, rag_feature
                                                 "evidence": "tests/agent/test_prompt_injection.py::test_x"}]}),
                   encoding="utf-8")
     import pytest
-    with pytest.raises(SystemExit, match="qualify it as rag-assistant/SR-001"):
+    with pytest.raises(SystemExit, match="qualify it as 007-rag-assistant/SR-001"):
         engine.converge_apply(paths, cfg, vf, commit="c1", only=["SR-001"])
 
 
@@ -397,7 +401,7 @@ def test_remediation_task_names_the_qualified_marker(engine, rag_repo, rag_featu
     vf.write_text(yaml.safe_dump({"verdicts": [{"requirement": "SR-002", "verdict": "implemented-unverified",
                                                 "method": "review", "evidence": "src/x.py:1"}]}), encoding="utf-8")
     engine.converge_apply(paths, cfg, vf, commit="c1", only=["SR-002"])
-    assert "mark its test `rag-assistant/SR-002`" in (rag_feature / "tasks.md").read_text(encoding="utf-8")
+    assert "mark its test `007-rag-assistant/SR-002`" in (rag_feature / "tasks.md").read_text(encoding="utf-8")
 
 
 def test_evidence_path_normalises_pointer_forms(engine):
@@ -413,7 +417,7 @@ def test_converge_apply_rejects_other_features_test_and_line_pointers(engine, ra
     vf = rag_feature / "security" / "verdicts.yaml"
     vf.parent.mkdir(parents=True)
     for ptr, msg in (("./tests/agent/test_billing.py:3", "marked for 008-billing"),
-                     ("tests/agent/test_prompt_injection.py:5", "qualify it as rag-assistant/SR-001")):
+                     ("tests/agent/test_prompt_injection.py:5", "qualify it as 007-rag-assistant/SR-001")):
         vf.write_text(yaml.safe_dump({"verdicts": [{"requirement": "SR-001", "verdict": "verified",
                                                     "method": "test", "evidence": ptr}]}), encoding="utf-8")
         with pytest.raises(SystemExit, match=msg):
@@ -662,3 +666,64 @@ def test_evidence_scan_honours_gitignore(engine, rag_repo):
     (rag_repo / "tests" / "agent" / "test_untracked.py").write_text("# SR-001\n", encoding="utf-8")
     ev = engine.find_evidence(rag_repo, "SR-001", engine.load_config(rag_repo), [])
     assert ev["test_files"] == ["tests/agent/test_prompt_injection.py", "tests/agent/test_untracked.py"]
+
+
+# --------------------------------------------------------------------------- marker qualifiers
+
+@pytest.mark.parametrize("line", [
+    "# 007-rag-assistant/SR-001 and SR-002",
+    "# 007-rag-assistant/SR-001, SR-002",
+    "def test_rag_assistant_sr_001_and_sr_002(): pass",
+])
+def test_a_qualifier_covers_every_id_joined_to_it(engine, rag_repo, rag_feature, line):
+    _sibling_feature_with(rag_repo, "SR-002")
+    (rag_repo / "tests" / "agent" / "test_joined.py").write_text(line + "\n", encoding="utf-8")
+    ev = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature=rag_feature.name,
+                              other_features=["008-billing"])
+    assert "tests/agent/test_joined.py" in ev["test_files"]
+    assert ev["ambiguous_test_files"] == []
+
+
+def test_bare_id_in_a_file_qualified_for_one_feature_is_inferred_not_ambiguous(engine, rag_repo, rag_feature):
+    _sibling_feature_with(rag_repo, "SR-002")
+    (rag_repo / "tests" / "agent" / "test_ctx.py").write_text(
+        "# 007-rag-assistant/SR-001\n\ndef test_limit():\n    # SR-002: per-user limit\n    pass\n", encoding="utf-8")
+    ev = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature=rag_feature.name,
+                              other_features=["008-billing"])
+    # a hint for the judge, never evidence by itself, and no ambiguity noise
+    assert "tests/agent/test_ctx.py" not in ev["test_files"]
+    assert ev["inferred_test_files"] == [{"path": "tests/agent/test_ctx.py", "inferred_from": "file context"}]
+    assert ev["ambiguous_test_files"] == []
+    billing = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature="008-billing",
+                                   other_features=[rag_feature.name])
+    assert billing["other_feature_test_files"] == [{"path": "tests/agent/test_ctx.py", "features": [rag_feature.name]}]
+
+
+@pytest.mark.parametrize("text", ["# SR-001/SR-002\n", "x = 'SR-001_and_SR-002'\n", "@pytest.mark.sr_001_sr_002\n"])
+def test_an_id_is_never_swallowed_into_the_qualifier_of_the_next(engine, rag_repo, text):
+    (rag_repo / "tests" / "agent" / "test_pair.py").write_text(text, encoding="utf-8")
+    for rid in ("SR-001", "SR-002"):
+        ev = engine.find_evidence(rag_repo, rid, engine.load_config(rag_repo), [])
+        assert "tests/agent/test_pair.py" in ev["test_files"], rid
+
+
+def test_a_distant_bare_id_is_not_joined_and_ids_never_match_mid_word(engine, rag_repo, rag_feature):
+    _sibling_feature_with(rag_repo, "SR-002")
+    _sibling_feature_with(rag_repo, "SR-005", name="009-other")
+    (rag_repo / "tests" / "agent" / "test_far.py").write_text(
+        "# 007-rag-assistant/SR-001 and 009-other/SR-005\n# unrelated: SR-002\n# USR-002 is a user id\n",
+        encoding="utf-8")
+    ev = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature=rag_feature.name,
+                              other_features=["008-billing"])
+    assert [a["path"] for a in ev["ambiguous_test_files"]] == ["tests/agent/test_far.py"]
+    (rag_repo / "tests" / "agent" / "test_far.py").write_text("# USR-002 is a user id\n", encoding="utf-8")
+    ev = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature=rag_feature.name)
+    assert "tests/agent/test_far.py" not in ev["test_files"]
+
+
+def test_printed_marker_is_the_full_directory_and_the_slug_form_still_reads(engine, rag_repo, rag_feature):
+    (rag_repo / "tests" / "agent" / "test_slug.py").write_text("# rag-assistant/SR-002\n", encoding="utf-8")
+    ev = engine.find_evidence(rag_repo, "SR-002", engine.load_config(rag_repo), [], feature=rag_feature.name,
+                              other_features=["008-billing"])
+    assert ev["marker"] == "007-rag-assistant/SR-002"
+    assert "tests/agent/test_slug.py" in ev["test_files"]

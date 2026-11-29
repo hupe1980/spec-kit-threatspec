@@ -77,7 +77,7 @@ Upload the SARIF file with `github/codeql-action/upload-sarif` to see findings i
 The repository also ships a composite GitHub Action (`action.yml`) that runs the check, uploads SARIF under the `threatspec` category, and fails the job on HIGH/CRITICAL:
 
 ```yaml
-- uses: hupe1980/spec-kit-threatspec@v0.3.1
+- uses: hupe1980/spec-kit-threatspec@v0.4.0
   with:
     feature-dir: specs/007-rag-assistant
     strict: "false"          # "true" also fails on MEDIUM
@@ -85,23 +85,24 @@ The repository also ships a composite GitHub Action (`action.yml`) that runs the
     fail-on-findings: "true"
 ```
 
-Check C6 (requirement without verification) is phase-aware: LOW while no task for the requirement is done, MEDIUM while implementation is in progress, HIGH/MEDIUM once all tasks are checked but nothing verifies the requirement. A pre-implementation run therefore does not fail CI on verification alone.
+Check C6 (requirement without verification) is phase-aware: LOW while no task for the requirement is done, MEDIUM while implementation is in progress or converge has never run for the feature, HIGH once converge has run and the requirement's tasks are done but nothing verifies it. A run before the first converge therefore does not fail CI on verification alone.
 
 ## Plan pass and targeted changes
 
 A first run and a full update send the complete model: `merge` replaces the structure lists and retires threats that are no longer present. The plan pass (`--from-plan`) and any targeted change send a patch instead:
 
 ```bash
-threatspec.sh merge --patch --incoming specs/<feature>/security/incoming-threat-model.yaml
+threatspec.sh fmt                 # normalise the agent-written patch: block style, quoted text, split Given/When/Then
+threatspec.sh merge --patch       # reads specs/<feature>/security/incoming-threat-model.patch.yaml
 ```
 
-The patch holds only the entries that change, keyed by id. Everything it does not name stays as it is. See [patch documents](@/docs/threat-model-format.md#patch-documents) for the rules.
+The patch holds only the entries that change, keyed by id, and `append:` adds list items (an acceptance scenario, a touchpoint) without restating the list. Everything it does not name stays as it is. The merge prints added, updated, removed, and retired counts per section. See [patch documents](@/docs/threat-model-format.md#patch-documents) for the rules.
 
 A patch keeps the recorded `spec.md`/`plan.md` hashes, so a correction that only changes a technique or a touchpoint does not clear pending C9 drift. When the patch is the answer to the edit that caused the drift (the plan pass, a clarification), add `--record-sources`; the model command does this on its own for those runs.
 
 ## After a small spec edit
 
-Every edit to `spec.md` or `plan.md` outside the managed block raises C9 and blocks convergence, because the model may no longer describe the feature. When the edit changes no asset, flow, surface, or trust boundary, re-record the hashes without regenerating anything:
+Every edit to `spec.md` or `plan.md` outside the managed block raises C9 and blocks convergence, because the model may no longer describe the feature. C9 names the changed sections; when only wording sections of `spec.md` changed (requirements, scenarios, success criteria, assumptions) it recommends `rehash`, otherwise the model command. When the edit changes no asset, flow, surface, or trust boundary, re-record the hashes without regenerating anything:
 
 ```bash
 threatspec.sh rehash --dry-run   # which files changed
@@ -127,16 +128,28 @@ Task lines are `- [ ] T001 …`; the engine also accepts `- [x]` (done), `- [~]`
 Converge finds evidence by searching `verification.test_dirs` for the requirement id. `SR-###` ids are feature-local, so write the feature-qualified marker in every security test:
 
 ```python
-# rag-assistant/SR-003: retrieved documents are delimited as untrusted data
-@pytest.mark.sr("rag-assistant/SR-003")          # register the marker in pytest.ini / pyproject
+# 007-rag-assistant/SR-003: retrieved documents are delimited as untrusted data
+@pytest.mark.sr("007-rag-assistant/SR-003")      # register the marker in pytest.ini / pyproject
 def test_rag_assistant_sr_003_injected_instruction_is_ignored(): ...
 ```
 
 ```ts
-it("rag-assistant/SR-003: injected instruction is ignored", () => { /* … */ });
+it("007-rag-assistant/SR-003: injected instruction is ignored", () => { /* … */ });
 ```
 
-Any one of these forms is enough. The qualifier is the feature directory without its number or timestamp prefix (`converge-scan` prints it as `evidence.marker`); when two features share a slug, use the full directory name. Identifier forms need underscores (`test_rag_assistant_sr_003`); CamelCase names such as Go's `TestRagAssistantSR003` are not recognised, so put the marker in a comment there. Projects that keep planning ids out of tracked files set `evidence_markers: []`: the engine then ties no file to a requirement, remediation tasks do not ask for a marker, and converge finds the tests from the touchpoints and acceptance scenarios. Bare `SR-003` still works until a second feature defines `SR-003`; from then on the file is reported under `ambiguous_test_files`, `converge-apply` refuses to accept it as evidence, and the remediation task asks for the qualified marker.
+Any one of these forms is enough. The qualifier is the feature directory (`converge-scan` prints it as `evidence.marker`); the slug without the number also works while no other feature shares it. One qualifier covers the ids joined to it (`007-rag-assistant/SR-001 and SR-002`). Identifier forms need underscores (`test_rag_assistant_sr_003`); CamelCase names such as Go's `TestRagAssistantSR003` are not recognised, so put the marker in a comment there. Projects that keep planning ids out of tracked files set `evidence_markers: []`: the engine then ties no file to a requirement, remediation tasks do not ask for a marker, and converge finds the tests from the touchpoints and acceptance scenarios. Bare `SR-003` still works until a second feature defines `SR-003`; from then on the file is reported under `ambiguous_test_files`, `converge-apply` refuses to accept it as evidence, and the remediation task asks for the qualified marker.
+
+## Requirements proven by a run
+
+Some requirements are proven by running something, not by a test: a dependency audit, a fuzz campaign, mutation testing, a CI job. Give them `method: scan` or `method: ci` and record the run:
+
+```bash
+threatspec.sh record --requirement SR-005 -- cargo deny --format json check
+threatspec.sh record --requirement SR-006 -- cargo mutants --in-diff changes.diff
+threatspec.sh record --requirement SR-008 --ci-url https://github.com/org/repo/actions/runs/812 --result pass
+```
+
+`record` runs the command once from the repository root and writes `security/records/SR-###-<time>.json`: command, exit code, stdout and stderr (the last 200 kB each, or none with `--no-output`), commit, whether the tree was dirty, and an adapter summary. The `cargo-deny` adapter lists advisory ids and the failed checks; the `cargo-mutants` adapter reads `mutants.out/outcomes.json` and lists missed mutants. `converge-scan` lists records per requirement with `current` (taken at this commit on a clean tree). A `scan` or `ci` requirement is verified only by a passing record of it, and its remediation task asks for one instead of a test. Records may hold command output; check it before committing them.
 
 ## An independent judge
 
@@ -154,7 +167,9 @@ Run converge in a fresh session (or a separate agent given only the converge com
 
 | Command | Writes |
 |---|---|
-| model | `threat-model.yaml`, `threat-model.md`, `security/incoming-threat-model.yaml`, the marked block in `spec.md` |
+| model | `threat-model.yaml`, `threat-model.md`, `security/incoming-threat-model.yaml` or `.patch.yaml`, the marked block in `spec.md` |
+| record | `security/records/SR-###-<time>.json` |
+| baseline | `.specify/memory/threat-model.yaml`; with `promote` also the feature model |
 | check | `security/check-report.md` (with `--persist`) |
 | converge | `threat-model.yaml` (verification, status roll-up), `threat-model.md`, `security/converge-scan.json`, `security/verdicts.yaml`, `security/convergence-report.{md,json}`, appended phase in `tasks.md` |
 

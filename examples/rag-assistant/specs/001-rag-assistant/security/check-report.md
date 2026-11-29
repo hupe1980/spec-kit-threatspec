@@ -1,6 +1,6 @@
 ## ThreatSpec Check Report
 
-Feature: `001-rag-assistant` · Model: `threat-model.yaml` · Enforcement: `warn`
+Feature: `specs/001-rag-assistant` (from --feature-dir) · Model: `threat-model.yaml` · Enforcement: `warn`
 
 | ID | Check | Severity | Location | Summary | Recommendation |
 |---|---|---|---|---|---|
