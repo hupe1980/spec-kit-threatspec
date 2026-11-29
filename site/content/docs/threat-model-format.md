@@ -164,7 +164,7 @@ threatspec:
       reason: An operation, not data
 ```
 
-A spec key entity listed here is deliberately out of the model, and check C8 skips it. The reason is mandatory. Typical cases are operations listed as key entities in a library spec and entities folded into another asset.
+A spec key entity listed here is deliberately out of the model, and check C8 skips it. The reason is mandatory. Typical cases are operations listed as key entities in a library spec, build or configuration switches (modelled through the threats they enable), and entities folded into another asset.
 
 `templates/example-threat-model.yaml` shows one entry of every kind in a valid model.
 

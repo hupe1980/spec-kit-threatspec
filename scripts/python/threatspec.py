@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover
     sys.stderr.write("threatspec: PyYAML is required (pip install pyyaml, or run via uv: uv run --with pyyaml ...)\n")
     sys.exit(2)
 
-VERSION = "0.4.1"  # extension.version in extension.yml
+VERSION = "0.4.2"  # extension.version in extension.yml
 EXT_ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_PATH = EXT_ROOT / "schemas" / "threat-model.schema.json"
 PROFILES_DIR = EXT_ROOT / "profiles"

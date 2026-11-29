@@ -4,6 +4,18 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-11-29
+
+Field feedback from a Rust ledger library.
+
+### Changed
+
+- The model command excludes build and configuration switches listed as key entities (a Cargo feature, a compile flag) itself, with the reason "build/configuration switch: modelled through the threats it enables", instead of leaving them to C8.
+
+### Documentation
+
+- README and the workflow page: with a preset installed, Spec Kit's `setup-plan` and `setup-tasks` scripts need `python3` with PyYAML; the uv fallback does not cover them.
+
 ## [0.4.1] - 2026-11-29
 
 Field feedback from a `no_std` library.
@@ -229,7 +241,8 @@ Field feedback from a full model → plan pass → check → converge cycle on a
 - `examples/rag-assistant`: a complete first-pass model produced by the model command from a bare spec, with rendered view, check report, and coverage table, kept valid by tests.
 - Test suite covering the manifest, schema, checks, merge, render, convergence, and the shipped example; CI on Linux and Windows across Python 3.11 and 3.13.
 
-[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.1...v0.3.2
