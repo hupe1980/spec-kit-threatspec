@@ -43,7 +43,7 @@ Asset ─▶ Threat ─▶ Mitigation ─▶ Security Requirement (SR-###)
 
 ```bash
 # From a release archive (the CLI asks you to confirm the untrusted URL)
-specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.1.zip
+specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.2.zip
 
 # Or register this repository's catalog once, then install by name
 specify extension catalog add https://raw.githubusercontent.com/hupe1980/spec-kit-threatspec/main/catalog.json --name threatspec --install-allowed
@@ -57,7 +57,7 @@ specify preset add --dev ./spec-kit-threatspec/preset/threatspec-sdd      # SR-#
 specify workflow add --dev ./spec-kit-threatspec/workflow/secure-sdd       # one-shot secure SDD cycle with review gates
 ```
 
-Requirements: Spec Kit ≥ 1.0.0, Python 3 with PyYAML (or [uv](https://docs.astral.sh/uv/), which the wrappers use to fetch PyYAML and jsonschema on the fly).
+Requirements: Spec Kit ≥ 1.0.0, Python 3 with PyYAML (or [uv](https://docs.astral.sh/uv/), which the wrappers use to fetch PyYAML and jsonschema on the fly). With any preset installed, Spec Kit's own `setup-plan`/`setup-tasks` scripts also need `python3` with PyYAML; uv does not cover them.
 
 ## 🧭 Commands
 
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hupe1980/spec-kit-threatspec@v0.4.1
+      - uses: hupe1980/spec-kit-threatspec@v0.4.2
         with:
           feature-dir: specs/007-rag-assistant   # optional; resolved like the engine (feature.json, branch, …)
           strict: "false"

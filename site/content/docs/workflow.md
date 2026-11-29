@@ -55,6 +55,8 @@ specify preset add --dev ./spec-kit-threatspec/preset/threatspec-sdd
 
 Appends one section to the core `tasks`, `analyze`, `converge`, and `checklist` commands so that `SR-###` requirements are tagged, inventoried, and offered as a checklist type. Without it, ThreatSpec `check` and `converge` remain the authoritative passes for security coverage.
 
+With any preset installed, Spec Kit's own `setup-plan` and `setup-tasks` scripts read the preset manifests and need `python3` with PyYAML on the `PATH`. The uv fallback of the ThreatSpec wrappers does not cover them.
+
 ## Workflow `secure-sdd`
 
 ```bash
@@ -77,7 +79,7 @@ Upload the SARIF file with `github/codeql-action/upload-sarif` to see findings i
 The repository also ships a composite GitHub Action (`action.yml`) that runs the check, uploads SARIF under the `threatspec` category, and fails the job on HIGH/CRITICAL:
 
 ```yaml
-- uses: hupe1980/spec-kit-threatspec@v0.4.1
+- uses: hupe1980/spec-kit-threatspec@v0.4.2
   with:
     feature-dir: specs/007-rag-assistant
     strict: "false"          # "true" also fails on MEDIUM
