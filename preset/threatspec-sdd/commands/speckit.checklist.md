@@ -1,5 +1,5 @@
 ---
-description: "ThreatSpec companion: offer a security checklist built from SR acceptance criteria"
+description: "Generate a custom checklist for the current feature based on user requirements, including a security checklist built from SR-### acceptance criteria."
 strategy: append
 ---
 

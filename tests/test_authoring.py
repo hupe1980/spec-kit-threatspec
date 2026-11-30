@@ -126,6 +126,17 @@ def test_named_evidence_ignores_fixtures_docs_and_paths_outside(engine, rag_repo
     assert list(named) == ["tests/unit/test_a.py"]
 
 
+def test_named_evidence_in_a_nested_test_dir(engine, rag_repo, rag_feature):
+    """A `test_dirs` entry is a path from the repository root, so monorepo layouts (`backend/tests`) work."""
+    req = {"id": "SR-002", "mitigations": [], "tasks": ["T013"]}
+    tasks = [{"id": "T013", "done": False, "srs": ["SR-002"], "mentions": [],
+              "text": "Test in backend/tests/test_auth.py, not backend/src/auth.py or other/backend/tests/test_b.py"}]
+    cfg = {"verification": {"test_dirs": ["backend/tests", "./web/e2e/"]}}
+    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["backend/tests/test_auth.py"]
+    tasks[0]["text"] = "Test in web/e2e/login.spec.ts and tests/test_c.py"
+    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["web/e2e/login.spec.ts"]
+
+
 def test_sentence_with_then_inside_a_clause_splits_on_the_commas(engine):
     doc = {"requirements": [{"id": "SR-001", "acceptance": [
         "Given a session, when the user logs in and then logs out, then the token is revoked"]}]}

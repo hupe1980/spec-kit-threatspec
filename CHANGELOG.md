@@ -4,6 +4,21 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-11-30
+
+Field feedback from a ten-feature AWS deployment.
+
+### Fixed
+
+- `verification.test_dirs` entries are paths from the repository root everywhere: task-named evidence and C14 now handle nested test directories (`backend/tests`), as marker search already did. C14 still skips a single-name entry at any depth (`crates/x/tests`).
+- The companion preset keeps each core command's description and adds its `SR-###` part; it replaced them, so agents lost the purpose of `tasks`, `analyze`, `converge`, and `checklist`. A test pins the core descriptions.
+
+### Documentation
+
+- C6 is HIGH only for a requirement that mitigates a high or critical threat (README, workflow page, check command).
+- Workflow page: with `evidence_markers: []`, evidence comes from test paths named in `[SR-###]` tasks and `requirements[].evidence`.
+- Example README: two stride techniques are `uncovered`. Threat-model page: the T12/T13 rows render in the table again.
+
 ## [0.4.2] - 2026-11-29
 
 Field feedback from a Rust ledger library.
@@ -241,7 +256,8 @@ Field feedback from a full model → plan pass → check → converge cycle on a
 - `examples/rag-assistant`: a complete first-pass model produced by the model command from a bare spec, with rendered view, check report, and coverage table, kept valid by tests.
 - Test suite covering the manifest, schema, checks, merge, render, convergence, and the shipped example; CI on Linux and Windows across Python 3.11 and 3.13.
 
-[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.3.2...v0.4.0

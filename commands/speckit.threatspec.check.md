@@ -91,7 +91,7 @@ The checks:
 | C3 | Threat with neither mitigation nor decision, or mitigated only by deterrents (MEDIUM) |
 | C4 | Mitigation without SR-### |
 | C5 | SR-### without a task in tasks.md (MEDIUM with the line when it appears untagged, e.g. `(SR-004)`) |
-| C6 | SR-### without verification: LOW and aggregated before implementation, MEDIUM in progress or until converge has run once, HIGH after |
+| C6 | SR-### without verification: LOW and aggregated before implementation, MEDIUM in progress or until converge has run once, HIGH after that when it mitigates a high or critical threat |
 | C7 | Decision missing owner/rationale/expiry, or expired |
 | C8 | Key entity in spec.md absent from the model |
 | C9 | spec.md/plan.md changed since the model was generated; names the changed sections and the command (the managed SR block is not drift) |

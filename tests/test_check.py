@@ -355,6 +355,21 @@ def test_c14_bare_shared_id_in_source(engine, rag_repo, rag_feature):
     assert "C14" not in checks(findings)
 
 
+def test_c14_skips_tests_in_a_nested_test_dir(engine, rag_repo, rag_feature):
+    cfg_dir = rag_repo / ".specify" / "extensions" / "threatspec"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "threatspec-config.yml").write_text("verification:\n  test_dirs: [backend/tests]\n", encoding="utf-8")
+    test = rag_repo / "backend" / "tests" / "test_limits.py"
+    test.parent.mkdir(parents=True)
+    test.write_text("# SR-002\n", encoding="utf-8")
+    src = rag_repo / "backend" / "src" / "limits.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("# SR-002\n", encoding="utf-8")
+    _feature_defining(rag_repo, "SR-002")
+    findings, _, _ = run_check(engine, rag_repo, rag_feature)
+    assert [f.location for f in findings if f.check == "C14"] == ["backend/src/limits.py#L1"]
+
+
 def test_c14_line_for_identifier_spelling_and_c5_cross_reference(engine, rag_repo, rag_feature):
     _feature_defining(rag_repo, "SR-002")
     (rag_repo / "src" / "agent" / "ids.py").write_text("x = 1\n\ndef check_sr_002():\n    pass\n", encoding="utf-8")

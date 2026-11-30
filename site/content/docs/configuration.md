@@ -54,7 +54,7 @@ A feature's own `threat-model.yaml` wins over this setting. The engine reads `th
 
 | Profile | Catalog |
 |---|---|
-| `stride` | STRIDE per element. Also supplies the severity matrix. |
+| `stride` | STRIDE per element (default), plus `dependency-compromise` (OWASP Top 10:2025 A03, SLSA). Supplies the severity matrix. |
 | `llm` | OWASP Top 10 for LLM Applications 2026, MITRE ATLAS |
 | `agent` | OWASP Top 10 for Agentic Applications 2026, MAESTRO layers |
 
@@ -125,7 +125,7 @@ verification:
 
 | Key | Default | Consumed by | Effect |
 |---|---|---|---|
-| `test_dirs` | `[tests, test, spec, __tests__, fuzz, benches]` | engine | Directories searched when collecting evidence, including `fuzz/fuzz_targets`. In a git work tree the engine lists them with `git ls-files`, so anything a `.gitignore` excludes is skipped; elsewhere it walks them and never enters `node_modules`, `dist`, `build`, `target`, `vendor`, `coverage`, `__pycache__`, or hidden directories. |
+| `test_dirs` | `[tests, test, spec, __tests__, fuzz, benches]` | engine | Directories searched when collecting evidence, including `fuzz/fuzz_targets`. Each entry is a path from the repository root (`backend/tests`, `web/e2e`). In a git work tree the engine lists them with `git ls-files`, so anything a `.gitignore` excludes is skipped; elsewhere it walks them and never enters `node_modules`, `dist`, `build`, `target`, `vendor`, `coverage`, `__pycache__`, or hidden directories. |
 | `evidence_markers` | `["SR-"]` | engine | Substrings searched in those files to tie a test to a requirement. A marker may be qualified with the feature (`007-rag-assistant/SR-001`, `test_rag_assistant_sr_001`); a bare one counts only while no other feature defines the same id. `[]` is for projects that keep planning ids out of tracked files: evidence then comes from test paths named in the requirement's `[SR-###]` tasks and from `requirements[].evidence`, `evidence.marker` is `null`, and remediation tasks ask to name the test path. Omitting the key keeps the default. |
 | `test_command` | `""` (none) | agent | When non-empty, converge runs exactly this command once from the repository root and treats per-test results as evidence. Empty means evidence is located but nothing is executed. `--run-tests` in `$ARGUMENTS` also triggers it, but only if a command is configured. |
 | `scanners` | `[]` | agent | Scanner outputs converge may cite as evidence, recorded with `method: scan`. Never as a verdict on its own. Prefer `threatspec.sh record`, which stores the run. |

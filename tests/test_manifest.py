@@ -132,3 +132,26 @@ def test_every_version_pin_matches_the_manifest():
     for f in ("README.md", "site/content/_index.md", "site/content/docs/workflow.md"):
         for pin in re.findall(r"(?:/tags/v|spec-kit-threatspec@v)(\d+\.\d+\.\d+)", (ROOT / f).read_text(encoding="utf-8")):
             assert pin == version, f"{f} pins v{pin}"
+
+
+# Spec Kit (1.4.5) composes an `append` layer with the layer's own description, so each preset command restates
+# the core one. Update these when Spec Kit changes its core descriptions.
+CORE_DESCRIPTIONS = {
+    "speckit.tasks": "Generate an actionable, dependency-ordered tasks.md for the feature based on available design artifacts",
+    "speckit.analyze": "Perform a non-destructive cross-artifact consistency and quality analysis across spec.md, plan.md, "
+                       "and tasks.md after task generation",
+    "speckit.converge": "Assess the current codebase against the feature's spec, plan, and tasks, then append any remaining "
+                        "unbuilt work as new tasks to tasks.md so implement can complete it",
+    "speckit.checklist": "Generate a custom checklist for the current feature based on user requirements",
+}
+
+
+def test_preset_commands_keep_the_core_description():
+    preset = ROOT / "preset" / "threatspec-sdd"
+    templates = yaml.safe_load((preset / "preset.yml").read_text(encoding="utf-8"))["provides"]["templates"]
+    assert {t["name"] for t in templates} == set(CORE_DESCRIPTIONS)
+    for t in templates:
+        fm = (preset / t["file"]).read_text(encoding="utf-8").split("---")[1]
+        desc = yaml.safe_load(fm)["description"]
+        assert desc.startswith(CORE_DESCRIPTIONS[t["name"]]), t["file"]
+        assert "SR-###" in desc, t["file"]
