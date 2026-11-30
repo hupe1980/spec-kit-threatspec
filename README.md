@@ -43,7 +43,7 @@ Asset ─▶ Threat ─▶ Mitigation ─▶ Security Requirement (SR-###)
 
 ```bash
 # From a release archive (the CLI asks you to confirm the untrusted URL)
-specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.2.zip
+specify extension add threatspec --from https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/v0.4.3.zip
 
 # Or register this repository's catalog once, then install by name
 specify extension catalog add https://raw.githubusercontent.com/hupe1980/spec-kit-threatspec/main/catalog.json --name threatspec --install-allowed
@@ -76,7 +76,7 @@ Requirements: Spec Kit ≥ 1.0.0, Python 3 with PyYAML (or [uv](https://docs.ast
 | C3 | Threat with neither mitigation nor decision; deterrent-only mitigation | 🟡 MEDIUM / 🟠 HIGH / 🔴 CRITICAL |
 | C4 | Mitigation without `SR-###` | 🟠 HIGH |
 | C5 | `SR-###` without a task; untagged mention | 🟡 MEDIUM / 🟠 HIGH |
-| C6 | `SR-###` without verification (HIGH only after the first converge) | 🟢 LOW / 🟡 MEDIUM / 🟠 HIGH |
+| C6 | `SR-###` without verification (HIGH only after the first converge, with tasks done and a high/critical threat) | 🟢 LOW / 🟡 MEDIUM / 🟠 HIGH |
 | C7 | Decision missing owner, rationale, expiry, or expired; window longer than `max_duration_days` | 🟡 MEDIUM / 🟠 HIGH |
 | C8 | Key entity in `spec.md` neither modeled nor listed in `threatspec.exclusions` | 🟡 MEDIUM |
 | C9 | `spec.md`/`plan.md` changed since the model was generated (names the sections), or never hashed | 🟢 LOW / 🟡 MEDIUM |
@@ -84,7 +84,7 @@ Requirements: Spec Kit ≥ 1.0.0, Python 3 with PyYAML (or [uv](https://docs.ast
 | C11 | Technique marked not-applicable while its surfaces are present | 🟡 MEDIUM |
 | C12 | Threat marked needs-clarification | 🟡 MEDIUM |
 | C13 | Technique both dispositioned and threatened | 🟡 MEDIUM |
-| C14 | Bare `SR-###` in source while several features define it | 🟢 LOW |
+| C14 | Bare `SR-###` in non-test source while several features define it | 🟢 LOW |
 
 The engine behind the commands runs without an agent (`threatspec.sh <subcommand>`; `--help` lists them): `check`, `coverage`, and `techniques` for reports; `merge [--patch]`, `fmt`, and `rehash` for the model; `baseline init|promote` for what features share; `record` for evidence a run produces (a dependency audit, a fuzz or mutation campaign, a CI job); `converge-scan` and `converge-apply`. The same checks work in CI:
 
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hupe1980/spec-kit-threatspec@v0.4.2
+      - uses: hupe1980/spec-kit-threatspec@v0.4.3
         with:
           feature-dir: specs/007-rag-assistant   # optional; resolved like the engine (feature.json, branch, …)
           strict: "false"
@@ -165,7 +165,7 @@ Every key, its default, what reads it, and the merge order: [configuration refer
 | Commands do not appear in the agent | Run `specify extension list`; if installed, restart the agent so it reloads `.claude/commands` or `.claude/skills`. |
 | Converge lists a test under `ambiguous_test_files` | Another feature defines the same `SR-###` (ids are feature-local). Qualify the marker as `<feature-dir>/SR-###`, e.g. `007-rag-assistant/SR-001` or `test_rag_assistant_sr_001`; `converge-scan` prints it as `evidence.marker`. |
 | C9 drift after editing `spec.md`, or still after `merge --patch` | Expected: C9 names the changed sections and the command. An edit that adds an asset, flow, surface, or trust boundary needs the model command; otherwise `threatspec.sh rehash` records that the model still holds. A patch keeps the hashes unless it runs with `--record-sources`. |
-| Convergence keeps reporting `never hashed` | The model predates source hashing; run the model command once to record hashes. |
+| Convergence keeps reporting `never hashed` | The model has no recorded `spec.md`/`plan.md` hashes; run the model command once to record them. |
 
 ## 🤝 Contributing
 

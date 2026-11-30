@@ -53,7 +53,7 @@ ThreatSpec commands also dispatch their own hook points: `before_threatspec_mode
 specify preset add --dev ./spec-kit-threatspec/preset/threatspec-sdd
 ```
 
-Appends one section to the core `tasks`, `analyze`, `converge`, and `checklist` commands so that `SR-###` requirements are tagged, inventoried, and offered as a checklist type. Without it, ThreatSpec `check` and `converge` remain the authoritative passes for security coverage.
+Appends one section to the core `tasks`, `analyze`, `converge`, and `checklist` commands so that `SR-###` requirements are tagged, inventoried, and offered as a checklist type. Each command keeps the core description and adds its `SR-###` part, because Spec Kit takes the description from the top layer. Without it, ThreatSpec `check` and `converge` remain the authoritative passes for security coverage.
 
 With any preset installed, Spec Kit's own `setup-plan` and `setup-tasks` scripts read the preset manifests and need `python3` with PyYAML on the `PATH`. The uv fallback of the ThreatSpec wrappers does not cover them.
 
@@ -79,7 +79,7 @@ Upload the SARIF file with `github/codeql-action/upload-sarif` to see findings i
 The repository also ships a composite GitHub Action (`action.yml`) that runs the check, uploads SARIF under the `threatspec` category, and fails the job on HIGH/CRITICAL:
 
 ```yaml
-- uses: hupe1980/spec-kit-threatspec@v0.4.2
+- uses: hupe1980/spec-kit-threatspec@v0.4.3
   with:
     feature-dir: specs/007-rag-assistant
     strict: "false"          # "true" also fails on MEDIUM
@@ -87,7 +87,7 @@ The repository also ships a composite GitHub Action (`action.yml`) that runs the
     fail-on-findings: "true"
 ```
 
-Check C6 (requirement without verification) is phase-aware: LOW while no task for the requirement is done, MEDIUM while implementation is in progress or converge has never run for the feature, HIGH once converge has run and the requirement's tasks are done but nothing verifies it. A run before the first converge therefore does not fail CI on verification alone.
+Check C6 (requirement without verification) is phase-aware: LOW while no task for the requirement is done, MEDIUM while implementation is in progress or converge has never run for the feature, HIGH once converge has run, the requirement's tasks are done, and it mitigates a high or critical threat but nothing verifies it. A run before the first converge therefore does not fail CI on verification alone.
 
 ## Plan pass and targeted changes
 
@@ -139,7 +139,7 @@ def test_rag_assistant_sr_003_injected_instruction_is_ignored(): ...
 it("007-rag-assistant/SR-003: injected instruction is ignored", () => { /* … */ });
 ```
 
-Any one of these forms is enough. The qualifier is the feature directory (`converge-scan` prints it as `evidence.marker`); the slug without the number also works while no other feature shares it. One qualifier covers the ids joined to it (`007-rag-assistant/SR-001 and SR-002`). Identifier forms need underscores (`test_rag_assistant_sr_003`); CamelCase names such as Go's `TestRagAssistantSR003` are not recognised, so put the marker in a comment there. Projects that keep planning ids out of tracked files set `evidence_markers: []`: the engine then ties no file to a requirement, remediation tasks do not ask for a marker, and converge finds the tests from the touchpoints and acceptance scenarios. Bare `SR-003` still works until a second feature defines `SR-003`; from then on the file is reported under `ambiguous_test_files`, `converge-apply` refuses to accept it as evidence, and the remediation task asks for the qualified marker.
+Any one of these forms is enough. The qualifier is the feature directory, which `converge-scan` prints as `evidence.marker`. Identifier forms need underscores (`test_rag_assistant_sr_003`); for CamelCase test names put the marker in a comment. A bare `SR-003` stops counting once a second feature defines `SR-003`. Projects that keep planning ids out of tracked files set `evidence_markers: []`; evidence then comes from test paths named in the requirement's `[SR-###]` tasks and `requirements[].evidence`. Full matching rules: [requirement id scope](@/docs/threat-model-format.md#requirement-id-scope).
 
 ## Requirements proven by a run
 
@@ -155,7 +155,7 @@ threatspec.sh record --requirement SR-008 --ci-url https://github.com/org/repo/a
 
 ## An independent judge
 
-Run converge in a fresh session (or a separate agent given only the converge command) rather than in the one that wrote the code. An implementer's session knows what it meant to build and reads that intent into the code; a judge that only has the requirements, the acceptance scenarios, and the files finds the gaps. In field use a separate judge found control gaps and missing scenario tests that the implementers' own run had passed.
+Run converge in a fresh session (or a separate agent given only the converge command) rather than in the one that wrote the code. An implementer's session knows what it meant to build and reads that intent into the code; a judge that only has the requirements, the acceptance scenarios, and the files finds the gaps.
 
 ## Re-running converge
 

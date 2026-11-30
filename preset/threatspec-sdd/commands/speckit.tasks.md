@@ -1,5 +1,5 @@
 ---
-description: "ThreatSpec companion: tag tasks with [SR-###] for every security requirement"
+description: "Generate an actionable, dependency-ordered tasks.md for the feature based on available design artifacts, with every SR-### security requirement tagged on its tasks."
 strategy: append
 ---
 

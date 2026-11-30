@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover
     sys.stderr.write("threatspec: PyYAML is required (pip install pyyaml, or run via uv: uv run --with pyyaml ...)\n")
     sys.exit(2)
 
-VERSION = "0.4.2"  # extension.version in extension.yml
+VERSION = "0.4.3"  # extension.version in extension.yml
 EXT_ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_PATH = EXT_ROOT / "schemas" / "threat-model.schema.json"
 PROFILES_DIR = EXT_ROOT / "profiles"
@@ -1763,6 +1763,20 @@ def upsert_sr_block(spec_path: Path, block: str) -> str:
 # --------------------------------------------------------------------------- converge
 
 DEFAULT_TEST_DIRS = ["tests", "test", "spec", "__tests__", "fuzz", "benches"]
+
+
+def test_dir_parts(cfg: Dict[str, Any]) -> List[Tuple[str, ...]]:
+    """Configured test directories as path segments from the repository root (`backend/tests` → two segments)."""
+    dirs = (cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS
+    parts = (tuple(x for x in Path(str(d).replace("\\", "/")).parts if x not in ("", ".", "/")) for d in dirs)
+    return [p for p in parts if p]
+
+
+def under_test_dir(parts: Sequence[str], test_dirs: List[Tuple[str, ...]]) -> bool:
+    """Whether a repository-relative path (as segments) lies inside one of the configured test directories."""
+    return any(len(parts) > len(d) and tuple(parts[:len(d)]) == d for d in test_dirs)
+
+
 EVIDENCE_SKIP_DIRS = {"__pycache__", "node_modules", "dist", "build", "target", "vendor", "coverage"}
 EVIDENCE_SKIP_SUFFIXES = {".pyc", ".pyo", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".bin", ".so", ".dylib", ".dll",
                           ".zip", ".gz", ".tar", ".class", ".jar", ".wasm", ".lock"}
@@ -1919,7 +1933,7 @@ PATH_TOKEN_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.\w+)(?:::[\w.\[\
 def named_evidence(repo: Path, req: Dict[str, Any], tasks: List[Dict[str, Any]], cfg: Dict[str, Any]) -> Dict[str, List[str]]:
     """Paths a feature names as a requirement's evidence: its `evidence:` list, and test paths in the text of
     the tasks linked to it (`tests/a_test.py`, backticked or not). Path → how it was named."""
-    test_dirs = set((cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS)
+    test_dirs = test_dir_parts(cfg)
     out: Dict[str, List[str]] = {}
 
     def inside(path: str) -> bool:
@@ -1933,7 +1947,7 @@ def named_evidence(repo: Path, req: Dict[str, Any], tasks: List[Dict[str, Any]],
         for m in PATH_TOKEN_RE.finditer(t["text"].replace("\\", "/")):
             path = evidence_path(m.group(1))
             parts = Path(path).parts
-            if parts and parts[0] in test_dirs and Path(path).suffix.lower() in TEST_SOURCE_SUFFIXES and inside(path):
+            if under_test_dir(parts, test_dirs) and Path(path).suffix.lower() in TEST_SOURCE_SUFFIXES and inside(path):
                 out.setdefault(path, []).append(f"task {t['id']}")
     return out
 
@@ -1944,7 +1958,7 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
     """Test files that mention `rid`. A qualified marker (`rag-assistant/SR-001`, `test_rag_assistant_sr_001`)
     counts only for the feature it names. A bare marker (`SR-001`) counts only while no other feature defines the
     same id; otherwise the file is listed under `ambiguous_test_files` and is not evidence until it is qualified."""
-    dirs = (cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS
+    dirs = test_dir_parts(cfg)
     markers = evidence_markers(cfg)
     hits: List[str] = []
     inferred_hits: List[Dict[str, Any]] = []
@@ -1955,7 +1969,7 @@ def find_evidence(repo: Path, rid: str, cfg: Dict[str, Any], touchpoints: List[s
     pat = marker_pattern(markers)
     definers = ({feature} if feature else set()) | set(other_features)
     for d in dirs if markers else []:
-        base = repo / d
+        base = repo.joinpath(*d)
         if not base.is_dir():
             continue
         for p in evidence_files(repo, base):
@@ -2012,14 +2026,16 @@ def bare_shared_ids(paths: Paths, cfg: Dict[str, Any], rids: List[str]) -> List[
     shared = {r: others for r, others in shared.items() if others}
     if not shared:
         return []
-    test_dirs = set((cfg.get("verification") or {}).get("test_dirs") or DEFAULT_TEST_DIRS)
+    test_dirs = test_dir_parts(cfg)
+    test_names = {d[0] for d in test_dirs if len(d) == 1}  # a single name also matches nested (`crates/x/tests`)
     aliases = feature_alias_map(paths.repo, paths.feature.name)
     pat = marker_pattern(["SR-"])
     out: List[Finding] = []
     for f in evidence_files(paths.repo, paths.repo):
         rel = f.relative_to(paths.repo)
         parts = rel.parts
-        if (parts[0] in ("specs", ".specify") or any(p in test_dirs for p in parts[:-1])
+        if (parts[0] in ("specs", ".specify") or any(p in test_names for p in parts[:-1])
+                or under_test_dir(parts, test_dirs)
                 or any(p in EVIDENCE_SKIP_DIRS or p.startswith(".") for p in parts[:-1])
                 or f.suffix.lower() in DOC_SUFFIXES | EVIDENCE_SKIP_SUFFIXES or not f.is_file()
                 or f.stat().st_size > 1_000_000):
