@@ -2,6 +2,7 @@
 # `specify extension add` writes this file to .specify/extensions/threatspec/threatspec-config.yml.
 # Local overrides: threatspec-config.local.yml (gitignored).
 # Environment overrides: SPECKIT_THREATSPEC_ENFORCEMENT and SPECKIT_THREATSPEC_PROFILES only.
+# `threatspec.sh config check` reports unknown, removed, and mistyped keys; `check` reports them as C16.
 # Reference: https://hupe1980.github.io/spec-kit-threatspec/docs/configuration/
 
 # Threat catalogs to apply. Add llm and agent only when the project calls a model or runs an agent.
@@ -32,14 +33,17 @@ model:
   diagram: mermaid          # mermaid | none
 
 verification:
-  # Optional evidence runner executed by converge (empty = locate evidence only)
+  # Command converge runs once, from the repository root, to see tests pass (empty = locate evidence only).
+  # Cargo: tests behind `required-features` or #[cfg(feature = "…")] run only when the features are on,
+  # e.g. "cargo test --locked --all-features"; converge-scan notes evidence gated on a feature.
   test_command: ""
-  # Scanner outputs that converge may cite as evidence (never as judgment)
-  scanners: []
-  # How tests reference requirements (substring searched in test files). SR ids are feature-local: where
-  # several features define the same id, qualify the marker in the test, e.g. 007-rag-assistant/SR-001.
-  # [] keeps planning ids out of tracked files: evidence then comes from test paths named in [SR-###] tasks
-  # and requirements[].evidence, and remediation tasks ask to name the test path instead of marking it.
-  evidence_markers: ["SR-"]
-  # Directories searched for evidence (fuzz targets and benchmarks count)
+  # How tests reference requirements. Unset: ["SR-"], or [] while git ignores specs/ (planning ids then stay
+  # out of tracked code). SR ids are feature-local: where several features define the same id, qualify the
+  # marker in the test, e.g. 007-rag-assistant/SR-001. With [], evidence comes from test paths named in
+  # [SR-###] tasks and requirements[].evidence, and remediation tasks ask to name the test path.
+  # evidence_markers: ["SR-"]
+  # Directories searched for evidence, as paths from the repository root (fuzz targets and benchmarks count).
   test_dirs: [tests, test, spec, __tests__, fuzz, benches]
+  # Test files outside test_dirs, matched on the file name. The #[cfg(test)] part of every Rust source is
+  # searched too. Default:
+  # test_patterns: ["*.test.*", "*.spec.*", "*_test.*", "*_tests.*", "test_*.*", "*_spec.*", "*Test.*", "*Tests.*"]

@@ -18,11 +18,12 @@ ThreatSpec applies Shostack's four questions to a Spec Kit feature and keeps the
 
 STRIDE is applied per element (actor, component, data flow, datastore, trust boundary). Profiles add techniques that STRIDE does not name but that map onto its categories:
 
-- `stride` itself carries one such technique: `dependency-compromise` (surface `third-party-code`; OWASP Top 10:2025 A03 Software Supply Chain Failures; CWE-1357, CWE-1395, CWE-494, CWE-829), with pinning by digest, a failing CI gate, provenance verification, and SBOM monitoring as suggested mitigations. Its `authorization` surface covers any decision that grants or denies an action, including rule-based eligibility or entitlement decisions that involve no authenticated principal.
+- `stride` itself carries such techniques. `dependency-compromise` (surface `third-party-code`; OWASP Top 10:2025 A03 Software Supply Chain Failures; CWE-1357, CWE-1395, CWE-494, CWE-829) suggests pinning by digest, a failing CI gate, provenance verification, and SBOM monitoring; `unsafe-build-configuration` covers a feature or flag combination that builds but fails or weakens security at runtime (two TLS providers linked at once), with a feature-matrix CI and mutually exclusive features. Its `authorization` surface covers any decision that grants or denies an action, including rule-based eligibility or entitlement decisions that involve no authenticated principal.
+- Some threats need no attacker, and filing them under an attacker technique hides them from per-technique coverage. `stride` names them: `durability-failure` (a torn write, a failed `fsync`, a crash mid-append; CWE-662, CWE-460, CWE-703), `stale-derived-state` (a cache, index, or memo answering from data that has changed; surface `derived-state`), `output-integrity` (a rendering, translation, or summary that says more or less than its authoritative source; surface `derived-output`), and `operational-degradation` (a down peer, a retry storm, or a flooded log; surface `external-dependency`; CWE-400, CWE-779, CWE-1088). `signature-domain-confusion` covers one key signing several message kinds whose encodings can collide (CWE-347; RFC 8032 §8.6 contexts).
 - `llm`: OWASP Top 10 for LLM Applications 2026 and MITRE ATLAS techniques (prompt injection, hidden context exposure, excessive agency, unbounded consumption, …).
 - `agent`: OWASP Top 10 for Agentic Applications 2026 and MAESTRO layers (goal hijack, tool misuse, memory poisoning, rogue agents, …).
 
-Every technique declares the **applicability surfaces** it needs. The model command records which surfaces the system has, so a technique whose surface is absent is marked `not-applicable` with a verbatim reason instead of a misleading "no threat detected". The check command (C11) catches contradictions between a not-applicable claim and a present surface.
+Every technique declares the **applicability surfaces** it needs. The model command records which surfaces the system has, so a technique whose surface is absent is marked `not-applicable` with a verbatim reason instead of a misleading "no threat detected". The check command (C11) catches contradictions between a not-applicable claim and a present surface, and C15 a technique whose surfaces are present but that no threat or disposition evaluates, such as one an upgrade added (each technique records the release that added it as `since`).
 
 ## Three-state disposition
 
@@ -46,7 +47,7 @@ Likelihood and impact are OTM-style integers 0–100 with comments. Levels: low 
 | **likelihood medium** | high | medium | low |
 | **likelihood low** | medium | low | low |
 
-The engine computes `attributes.severity` on every merge. A different level requires `attributes.severity_override: {level, reason}`; check C10 flags unexplained differences. A threat that would violate a constitution MUST principle carries `attributes.constitution` and is treated as CRITICAL when unmitigated (C3).
+The engine computes `attributes.severity` on every merge, and computes it again wherever a threat carries only `risk` (a baseline written by hand), so summaries, counts, and the convergence gate never see an unknown severity. A different level requires `attributes.severity_override: {level, reason}`; check C10 flags unexplained differences. A threat that would violate a constitution MUST principle carries `attributes.constitution` and is treated as CRITICAL when unmitigated (C3).
 
 ## Mitigations, requirements, acceptance
 
@@ -60,7 +61,7 @@ Not every threat gets mitigated. `decisions[]` records `accepted` or `transferre
 
 ## Evidence, not claims
 
-The converge command collects facts per requirement: task state, test files that reference the SR id of *this* feature, touchpoint existence, optional verifier output. The agent then judges only from that evidence and must supply a pointer for `verified`; the engine rejects `verified` without one. Verification entries are append-only and carry a timestamp and commit.
+The converge command collects facts per requirement: task state, test files that reference the SR id of *this* feature, touchpoint existence, optional verifier output. The agent then judges only from that evidence and must supply a pointer for `verified`; the engine rejects `verified` without one, and rejects a pointer to a file that does not exist or a test name that does not occur in it. Verification entries are append-only and carry a timestamp, the commit, whether the working tree was modified (with a digest of the modified paths), and the evidence file's SHA-256, so a verdict says exactly what code it judged.
 
 **Definition of Converged**: no open threat at or above `severity.block_on`; every `SR-###` verified or covered by an unexpired decision (every threat the SR mitigates has an unexpired `accepted`/`transferred` decision; partial coverage does not count); no expired decisions; no drift between the model and `spec.md`/`plan.md`.
 

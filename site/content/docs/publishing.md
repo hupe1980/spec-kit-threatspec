@@ -16,7 +16,7 @@ Mapped to Spec Kit's `extensions/EXTENSION-PUBLISHING-GUIDE.md` and the Extensio
 | `LICENSE` (permissive) and `CHANGELOG.md` | both at the root |
 | Command files exist for every declared command | `commands/`; enforced by tests |
 | Config template with documented options and defaults | `config-template.yml`, `config.defaults` in the manifest |
-| No hardcoded secrets, validated inputs, trusted dependencies | PyYAML only; jsonschema optional; `$ARGUMENTS` never reaches a shell |
+| No hardcoded secrets, validated inputs, trusted dependencies | PyYAML only (schema validation is built in); `$ARGUMENTS` never reaches a shell |
 | Version bumped on every content change | Release workflow refuses a tag whose version differs from the manifest |
 
 ## Release
@@ -28,7 +28,7 @@ Mapped to Spec Kit's `extensions/EXTENSION-PUBLISHING-GUIDE.md` and the Extensio
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
-3. The Release workflow runs the tests, builds `threatspec-vX.Y.Z.zip`, smoke-installs it with the Spec Kit CLI, and publishes a GitHub Release whose notes include the archive's SHA-256.
+3. The Release workflow runs the tests, builds `threatspec-vX.Y.Z.zip`, smoke-installs it with the Spec Kit CLI, publishes a GitHub Release whose notes include the archive's SHA-256, and files the community catalog update (next section).
 4. Verify the two install paths the guide expects:
 
    ```bash
@@ -38,29 +38,18 @@ Mapped to Spec Kit's `extensions/EXTENSION-PUBLISHING-GUIDE.md` and the Extensio
 
 ## Submit to the community catalog
 
-File an issue with the [Extension Submission](https://github.com/github/spec-kit/issues/new?template=extension_submission.yml) template. Do not open a pull request against `catalog.community.json`. Field values:
+Spec Kit takes catalog additions and updates as issues filed with the [Extension Submission](https://github.com/github/spec-kit/issues/new?template=extension_submission.yml) form; its own workflow validates the issue and opens the pull request against `extensions/catalog.community.json`. Do not open that pull request yourself.
 
-| Field | Value |
-|---|---|
-| Extension ID | `threatspec` |
-| Extension Name | ThreatSpec — Threat Modeling & Security Traceability |
-| Version | from `extension.yml` |
-| Description | STRIDE and AI/ML threat modeling with threat-to-test traceability and security convergence |
-| Author | hupe1980 |
-| Repository URL | https://github.com/hupe1980/spec-kit-threatspec |
-| Download URL | https://github.com/hupe1980/spec-kit-threatspec/archive/refs/tags/vX.Y.Z.zip |
-| License | MIT |
-| Documentation URL | https://hupe1980.github.io/spec-kit-threatspec/ |
-| Changelog URL | https://github.com/hupe1980/spec-kit-threatspec/blob/main/CHANGELOG.md |
-| Required Spec Kit Version | `>=1.0.0` |
-| Required Tools | Python 3 with PyYAML, or uv |
-| Number of Commands | 3 |
-| Number of Hooks | 7 |
-| Tags | security, threat-modeling, llm, agentic, traceability |
-| Key Features | OTM-compatible `threat-model.yaml`; `SR-###` requirements published into `spec.md`; deterministic checks C1–C14 with SARIF output; evidence-based convergence with append-only verification history; profiles for STRIDE, OWASP LLM Top 10 2026, OWASP Agentic Top 10 2026 |
-| Testing checklist | installs from the download URL (release workflow smoke test); commands executed on real projects; docs complete; no known vulnerabilities (see [ThreatSpec's own threat model](@/docs/threat-model.md)) |
+The release workflow files the issue on every tag, titled `[Extension]: Update ThreatSpec to vX.Y.Z`, with every form field filled from `catalog.json` and `extension.yml`, the proposed catalog entry, and the SHA-256 of the tag's source archive. It needs the repository secret `SPEC_KIT_CATALOG_TOKEN`: a classic token with `public_repo` of the maintainer's account (a fine-grained token cannot open issues in another owner's repository). Without the secret the job warns that the catalog still lists the previous version and prints how to file it by hand:
 
-The community catalog is discovery-only. Users either copy the entry into a catalog they trust or use the `--from` URL. The ready-made entry in `catalog.json` at the repository root is what a maintainer would paste.
+```bash
+python3 .github/scripts/community_catalog.py issue-body catalog.json extension.yml --sha256 <sha256 of the tag's source zip>
+python3 .github/scripts/community_catalog.py apply <spec-kit>/extensions/catalog.community.json catalog.json --sha256 <…>  # preview the catalog diff
+```
+
+The first prints the form as Markdown, one `### <field>` section per field; the second rewrites the entry in a local copy of the upstream catalog, keeping the fields upstream owns (`verified`, `downloads`, `stars`, `created_at`), so the diff shows exactly what the release changes. Before 0.5.0 nothing did this, and the community catalog listed 0.1.0 for months.
+
+The community catalog is discovery-only. Users either copy the entry into a catalog they trust or use the `--from` URL.
 
 ## Self-hosted catalog
 

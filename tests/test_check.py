@@ -15,13 +15,19 @@ def checks(findings):
     return {f.check for f in findings}
 
 
+def linked(findings):
+    """Checks other than the LOW C5 hint that a test requirement's tasks contain no test task."""
+    return {f.check for f in findings if not (f.check == "C5" and f.severity == "low")}
+
+
 def test_good_fixture_only_reports_expected_gaps(engine, rag_repo, rag_feature):
     findings, metrics, _ = run_check(engine, rag_repo, rag_feature)
     ids = checks(findings)
     # No structural problems
     assert "C1" not in ids and "C2" not in ids and "C3" not in ids and "C4" not in ids
-    # Every SR has a task in the fixture tasks.md
-    assert "C5" not in ids
+    # Every SR has a task in the fixture tasks.md; SR-002 and SR-003 have no test task (LOW hint)
+    assert "C5" not in linked(findings)
+    assert sorted(f.location.split("#")[1] for f in findings if f.check == "C5") == ["SR-002", "SR-003"]
     # No verification yet → C6 for each requirement
     assert sum(1 for f in findings if f.check == "C6") == 3
     # The golden fixture records real source hashes → no drift
@@ -259,7 +265,7 @@ def test_bold_task_ids_link_requirements(engine, rag_repo, rag_feature):
         text = text.replace(f"] {n} ", f"] **{n}** ")
     tasks.write_text(text, encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
-    assert "C5" not in checks(findings)
+    assert "C5" not in linked(findings)
 
 
 def _with_baseline(rag_repo, rag_feature, baseline_reqs):
@@ -309,7 +315,7 @@ def test_untagged_mention_is_a_medium_c5_with_the_line(engine, rag_repo, rag_fea
     tasks = rag_feature / "tasks.md"
     tasks.write_text(tasks.read_text(encoding="utf-8").replace("[SR-002]", "(SR-002)"), encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
-    c5 = [f for f in findings if f.check == "C5"]
+    c5 = [f for f in findings if f.check == "C5" and f.severity != "low"]
     assert len(c5) == 1 and c5[0].severity == "medium"
     assert "tasks.md:13 (T013)" in c5[0].summary and "[SR-002]" in c5[0].recommendation
 
@@ -379,5 +385,5 @@ def test_c14_line_for_identifier_spelling_and_c5_cross_reference(engine, rag_rep
     tasks.write_text(tasks.read_text(encoding="utf-8").replace("[SR-002]", "").replace(
         "[SR-003] Require", "[SR-003] Require (reuses the SR-002 limiter)"), encoding="utf-8")
     findings, _, _ = run_check(engine, rag_repo, rag_feature)
-    (c5,) = [f for f in findings if f.check == "C5"]
+    (c5,) = [f for f in findings if f.check == "C5" and f.severity != "low"]
     assert c5.severity == "high" and "has no task" in c5.summary

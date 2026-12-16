@@ -99,7 +99,7 @@ def test_ci_requirement_is_verified_only_by_a_passing_ci_record(engine, rag_repo
                                                     "evidence": evidence}]}))
         return engine.converge_apply(paths, cfg, vf, commit="c1", only=["SR-002"])
 
-    with pytest.raises(SystemExit, match="verified only by a passing record"):
+    with pytest.raises(SystemExit, match="not a record file under specs/007-rag-assistant/security/records/"):
         verdict("tests/agent/test_prompt_injection.py")
     with pytest.raises(SystemExit, match="--result pass"):
         _cli(engine, rag_repo, "record", "--requirement", "SR-002", "--ci-url", "https://ci.example/run/1")
@@ -120,7 +120,8 @@ def test_remediation_task_for_ci_and_scan_asks_for_a_record(engine, rag_repo, ra
         {"requirement": r, "verdict": "implemented-unverified", "evidence": "src/x.py:1"} for r in ("SR-002", "SR-003")]}))
     engine.converge_apply(paths, cfg, vf, commit="c1", only=["SR-002", "SR-003"])
     tasks = (rag_feature / "tasks.md").read_text(encoding="utf-8")
-    assert "Run CI and record it for SR-002" in tasks and "--ci-url <run-url> --result pass" in tasks
+    assert "Run the CI check locally and record it for SR-002" in tasks and "pending-ci" in tasks
+    assert "--ci-url <run-url> --result pass" in tasks
     assert "Run the check and record it for SR-003" in tasks and "Add a test for SR-002" not in tasks
 
 
@@ -134,7 +135,7 @@ def test_a_record_outside_this_features_records_dir_never_verifies(engine, rag_r
     vf.parent.mkdir(exist_ok=True)
     vf.write_text(yaml.safe_dump({"verdicts": [{"requirement": "SR-002", "verdict": "verified", "method": "scan",
                                                 "evidence": where}]}))
-    with pytest.raises(SystemExit, match="verified only by a passing record"):
+    with pytest.raises(SystemExit, match="not a record file under"):
         engine.converge_apply(engine.Paths(rag_repo, rag_feature), engine.load_config(rag_repo), vf, commit="c1",
                               only=["SR-002"])
 
@@ -147,7 +148,7 @@ def test_a_local_command_does_not_prove_a_ci_requirement(engine, rag_repo, rag_f
     vf = rag_feature / "security" / "verdicts.yaml"
     vf.write_text(yaml.safe_dump({"verdicts": [{"requirement": "SR-002", "verdict": "verified", "method": "ci",
                                                 "evidence": rec}]}))
-    with pytest.raises(SystemExit, match="verified only by a passing record"):
+    with pytest.raises(SystemExit, match=r"command record \(kind: command\); method: ci needs a CI record.*pending-ci"):
         engine.converge_apply(engine.Paths(rag_repo, rag_feature), engine.load_config(rag_repo), vf, commit="c1",
                               only=["SR-002"])
 

@@ -2,12 +2,13 @@
 # Techniques carry stable ids. `applies_to` lists element kinds; `surfaces` lists
 # applicability surfaces that must be present for the technique to be evaluated
 # (empty = always applicable). `mitigations` are standard patterns the model
-# command may propose; they are suggestions, never auto-inserted.
+# command may propose; they are suggestions, never auto-inserted. `since` names the
+# extension release that added a technique; check C15 reports it until a model evaluates it.
 
 profile:
   id: stride
   name: STRIDE per element
-  version: "0.3"
+  version: "0.4"
   foundation: "Shostack, Threat Modeling: Designing for Security (2014); Microsoft STRIDE; OWASP Top 10:2025 A03 and SLSA for third-party code"
 
 element_kinds: [actor, component, dataflow, datastore, trust-boundary]
@@ -29,6 +30,9 @@ surfaces:
   - { id: audit-relevant, description: "Actions must be attributable after the fact" }
   - { id: shared-tenant, description: "Multiple tenants share infrastructure" }
   - { id: third-party-code, description: "The system builds on, bundles, or loads code it did not write: packages, build tooling, vendored or CDN-served scripts" }
+  - { id: derived-state, description: "The system keeps state derived from other data: a cache, index, memo, materialized view, or projection" }
+  - { id: derived-output, description: "The system renders, translates, summarises, or converts an authoritative source for people or other systems" }
+  - { id: external-dependency, description: "The system depends at runtime on a peer it does not control: a service, network, device, or broker" }
 
 techniques:
   - id: credential-theft
@@ -52,9 +56,21 @@ techniques:
     surfaces: []
     cwes: [CWE-290, CWE-345]
     mitigations: [message-integrity, signed-requests]
+    since: "0.4.0"
     hints:
       - "Anyone who can write the message can recompute a CRC or a plain hash; only a key or a signature proves origin."
       - "Does any acceptance scenario change the length (an insertion before the tag, truncation, extension), not only flip a bit?"
+  - id: signature-domain-confusion
+    name: One key signs messages of several kinds whose encodings can collide (signing oracle)
+    category: Spoofing
+    applies_to: [component, dataflow]
+    surfaces: [authentication]
+    cwes: [CWE-347, CWE-345]
+    mitigations: [domain-separation-prefix, length-prefixed-fields, key-per-purpose]
+    since: "0.5.0"
+    hints:
+      - "Can a valid signature over one message kind be presented as another kind? Signed bytes need a context or domain tag (RFC 8032 §8.6: Ed25519ctx and Ed25519ph take a context)."
+      - "Is every signed field length-prefixed or in a canonical encoding, so two different field lists never yield the same bytes?"
   - id: data-tampering-in-transit
     name: Modification of data in transit
     category: Tampering
@@ -71,6 +87,50 @@ techniques:
     surfaces: [persistent-store]
     cwes: [CWE-284]
     mitigations: [least-privilege-storage, integrity-checks]
+  - id: durability-failure
+    name: Torn write, lost flush, or crash mid-update leaves stored data corrupt or silently incomplete
+    category: Tampering
+    applies_to: [datastore, component]
+    surfaces: [persistent-store]
+    cwes: [CWE-662, CWE-460, CWE-703]
+    mitigations: [atomic-write, write-ahead-recovery, fsync-discipline]
+    since: "0.5.0"
+    hints:
+      - "No attacker is needed: a crash, power loss, or full disk between write and rename, or before fsync of the file and its directory, is the threat actor."
+      - "Does a test kill or fail the write at each step (short write, failed fsync, crash before rename) and then check that recovery yields the old or the new state, never a mix?"
+  - id: stale-derived-state
+    name: A cache, index, or memo answers from data that has since changed
+    category: Tampering
+    applies_to: [component, datastore]
+    surfaces: [derived-state]
+    cwes: [CWE-367, CWE-662]
+    mitigations: [invalidate-on-write, versioned-reads]
+    since: "0.5.0"
+    hints:
+      - "List every write path to the source data; each one must invalidate or update the derived state."
+      - "Does a test change the data through each write path and then read through the derived state?"
+  - id: output-integrity
+    name: Output misstates the authoritative source it renders, translates, or summarises
+    category: Tampering
+    applies_to: [component]
+    surfaces: [derived-output]
+    cwes: [CWE-451, CWE-684]
+    mitigations: [source-traceability, round-trip-tests]
+    since: "0.5.0"
+    hints:
+      - "Can the output say more or less than the source (a dropped condition, an added permission, a changed unit or limit)?"
+      - "Is each output statement traceable to the source clause it renders, and does a test compare them on the edge cases?"
+  - id: unsafe-build-configuration
+    name: A feature or flag combination builds but fails or weakens security at runtime
+    category: Tampering
+    applies_to: [component]
+    surfaces: [third-party-code]
+    cwes: [CWE-1188, CWE-758]
+    mitigations: [feature-matrix-ci, mutually-exclusive-features]
+    since: "0.5.0"
+    hints:
+      - "Two providers linked at once (two TLS or crypto backends) can panic at first use or pick the weaker one; additive feature unification does that without warning."
+      - "Does CI build and test every supported feature combination (for Cargo: cargo hack --feature-powerset), and does a conflicting combination fail the build?"
   - id: injection
     name: Injection through untrusted input (SQL, command, template, path, log lines, terminal control sequences)
     category: Tampering
@@ -114,6 +174,17 @@ techniques:
     surfaces: [external-input]
     cwes: [CWE-400, CWE-770]
     mitigations: [rate-limiting, payload-limits, timeouts]
+  - id: operational-degradation
+    name: Availability or accountability lost without an attacker (a down peer, a retry storm, log flooding)
+    category: Denial of Service
+    applies_to: [component, dataflow]
+    surfaces: [external-dependency]
+    cwes: [CWE-400, CWE-779, CWE-1088]
+    mitigations: [bounded-retry, log-throttling, prompt-recovery, timeouts]
+    since: "0.5.0"
+    hints:
+      - "When the peer is down, does the service flood its own log or queue, or retry without a bound?"
+      - "When the peer recovers, is it used again promptly, or does a backoff or open circuit keep it out?"
   - id: broken-access-control
     name: Missing or bypassable authorization check
     category: Elevation of Privilege
@@ -159,6 +230,21 @@ mitigation_patterns:
   - { id: deny-by-default, name: Deny-by-default policy, kind: preventive }
   - { id: secrets-manager, name: Secrets in a managed vault, never in config, kind: preventive }
   - { id: immutable-config, name: Immutable, reviewed configuration, kind: preventive }
+  - { id: domain-separation-prefix, name: "Context or domain tag in every signed message (Ed25519ctx, a DST)", kind: preventive }
+  - { id: length-prefixed-fields, name: "Length-prefixed or canonical encoding of every signed field", kind: preventive }
+  - { id: key-per-purpose, name: One signing key per message kind or purpose, kind: preventive }
+  - { id: atomic-write, name: "Write to a temporary file, fsync, then rename over the original", kind: preventive }
+  - { id: write-ahead-recovery, name: "Write-ahead log or checksummed records with recovery that discards torn tails", kind: corrective }
+  - { id: fsync-discipline, name: "fsync the file and its directory before acknowledging; treat an fsync error as fatal", kind: preventive }
+  - { id: invalidate-on-write, name: "Every write path invalidates or updates the derived state, tested per path", kind: preventive }
+  - { id: versioned-reads, name: "Derived state carries the source version; reads compare it and refresh on mismatch", kind: detective }
+  - { id: source-traceability, name: "Each output statement links to the source clause it renders", kind: detective }
+  - { id: round-trip-tests, name: "Golden or round-trip tests compare output with the source on edge cases", kind: detective }
+  - { id: feature-matrix-ci, name: "CI builds and tests every supported feature or flag combination", kind: detective }
+  - { id: mutually-exclusive-features, name: "Conflicting features fail the build (compile_error!) instead of linking both", kind: preventive }
+  - { id: bounded-retry, name: "Retries with capped exponential backoff and jitter", kind: preventive }
+  - { id: log-throttling, name: "Rate-limited, deduplicated logging of a repeating failure", kind: preventive }
+  - { id: prompt-recovery, name: "Health probing that returns a recovered peer to service promptly", kind: corrective }
 
 severity_matrix:
   # likelihood/impact levels from OTM 0–100: low < 34, medium < 67, high ≥ 67

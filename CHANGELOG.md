@@ -4,6 +4,53 @@ All notable changes to the ThreatSpec extension are documented here. The format 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+Field feedback from sixteen projects running 0.4.3. This release breaks compatibility; see "Breaking" before upgrading.
+
+### Breaking
+
+- `verification.scanners` is removed. Record a scanner run with `record --requirement SR-### -- <command>`. C16 reports the key if it is still in the configuration.
+- `verification.evidence_markers` has no fixed default. When it is unset, it is `["SR-"]`, unless `git check-ignore specs` says the `specs/` tree is ignored; then it is `[]`, and evidence comes from test paths named in `[SR-###]` tasks and `requirements[].evidence`.
+- Every threat needs an `attributes` object (schema).
+- A `verified` verdict needs an evidence pointer to a file that exists in the repository. A `::name` must occur in that file and a `:line` must be within it. converge-apply stores the file's sha256 with the verdict.
+- converge-apply exits 3 with status `PENDING CI` when the only open items are `ci` requirements judged `pending-ci`. Both wrappers exit 69 (EX_UNAVAILABLE) when no Python with PyYAML is found and `uv` cannot provide one.
+- `jsonschema` is no longer a dependency. Schema validation is built in, covers the keywords the shipped schema uses, and a test checks it against `jsonschema` on mutated models.
+
+### Added
+
+- Worktree provenance: converge-scan, converge-apply, and records store the commit, whether the working tree was dirty, the changed paths (planning files under `specs/` and `.specify/` excluded), and a sha256 digest over them. The convergence report says what each verdict was judged on. A project in a subdirectory of a larger repository (a monorepo) only counts its own changes. A CI record is current only when both it and the working tree are clean.
+- Verdict `pending-ci` (result `pending`) for a `method: ci` requirement whose local run passed but whose CI run has not happened yet; `record --ci-url` replaces it after the push. A threat that waits only on such requirements stays open but does not block.
+- Test sources include colocated tests (`verification.test_patterns`, defaults `test_*.*`, `*_test.*`, `*.test.*`, `*.spec.*`, `*Test.*`, and similar) and Rust test code outside `tests/`, besides `test_dirs`: items under `#[cfg(test)]` (a small lexer parses `cfg` predicates and matches braces, so `#[cfg(test)] use …;` covers one line and `not(test)` never counts) and out-of-line test modules (`#[cfg(test)] mod tests;` → `src/store/tests.rs`).
+- Cargo feature gating: evidence under `#![cfg(feature = "…")]`, inside a `#[cfg(feature = "…")]` item that holds the marker, or in a `required-features` test target is listed under `feature_gated`, with a note when `test_command` does not enable features. `cfg_attr` and `not(feature = …)` never gate.
+- C15: a profile technique the model never evaluated, naming the ThreatSpec version that added it (MEDIUM when the model has its surface, LOW otherwise).
+- C16: configuration problems, such as unknown, removed, or mistyped keys, an unknown profile, a missing baseline, `evidence_markers` while `specs/` is ignored (`specs/`, `specs/*`, and `specs/**` patterns alike), an unreadable configuration or backup, or a reinstall that reset the configuration to the template while a backup differs.
+- `config check | show | restore [--dry-run]`: validates the configuration, prints it with its defaults, and restores it from the backup Spec Kit keeps on reinstall. `paths` prints `CONFIG_WARNINGS` and never stops on an unparsable model or configuration, so the command that repairs it can still start.
+- C5 LOW: a requirement with `method: test` and no test task.
+- The `threatspec: ignore` pragma silences C14 on a line.
+- Wrapper `doctor` subcommand and `--version`.
+- `stride` profile 0.4: techniques `signature-domain-confusion`, `durability-failure`, `stale-derived-state`, `output-integrity`, `unsafe-build-configuration`, and `operational-degradation`, with surfaces `derived-state`, `derived-output`, and `external-dependency`, and their mitigation patterns. Techniques carry `since`.
+- The release workflow submits each release to Spec Kit's community catalog as an `[Extension]:` issue (the upstream process), using `SPEC_KIT_CATALOG_TOKEN`. `.github/scripts/community_catalog.py` prints the issue body or updates a local catalog copy.
+
+### Changed
+
+- The check summary and the rendered model use the computed severity (likelihood × impact) of a risk-only threat instead of `unknown`, count baseline threats separately, and mark them `(baseline)`. converge-apply's `block_on` uses the computed severity too.
+- converge-apply refuses a bad record citation with its cause: not a record file, a record for another requirement, a failed run, or a command record cited for a `ci` requirement.
+- "Source drift" in the convergence report is now "Planning drift (spec.md, plan.md)", names the changed sections, and says whether `rehash` is enough.
+- C7 names the latest allowed expiry date.
+- C14 skips test files and Rust test modules.
+- Feature auto-detection skips archived features (`specs/archive/`, `specs/archived/`); an explicit `--feature-dir` still selects one.
+- Patches accept `threats:` with no value or `{}` as "no entries".
+- A merge that keeps a decision different from the incoming one says so in the summary.
+- `init` and the first merge warn when no baseline is configured.
+- The catalog entry lists its tools: Python ≥3.9 and PyYAML (required) and uv (optional).
+- CI tests Python 3.9, 3.11, and 3.13 and runs the wrappers offline.
+
+### Documentation
+
+- README, site, and command files cover exit codes 0/1/3/69, `ci` requirements before the first push, what a verdict was judged on, planning drift, test sources, the configuration check, and troubleshooting for reinstall resets, catalog lag, C15 after an upgrade, `PENDING CI`, and Rust tests in `src/`.
+- ThreatSpec's own threat model adds T14 (a verdict judged on uncommitted code) and T15 (configuration keys with no effect) and updates T5, T6, T7, and T13.
+
 ## [0.4.3] - 2026-11-30
 
 Field feedback from a ten-feature AWS deployment.
@@ -256,7 +303,8 @@ Field feedback from a full model → plan pass → check → converge cycle on a
 - `examples/rag-assistant`: a complete first-pass model produced by the model command from a bare spec, with rendered view, check report, and coverage table, kept valid by tests.
 - Test suite covering the manifest, schema, checks, merge, render, convergence, and the shipped example; CI on Linux and Windows across Python 3.11 and 3.13.
 
-[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hupe1980/spec-kit-threatspec/compare/v0.4.0...v0.4.1

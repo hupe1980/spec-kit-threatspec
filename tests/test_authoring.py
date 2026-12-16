@@ -130,11 +130,14 @@ def test_named_evidence_in_a_nested_test_dir(engine, rag_repo, rag_feature):
     """A `test_dirs` entry is a path from the repository root, so monorepo layouts (`backend/tests`) work."""
     req = {"id": "SR-002", "mitigations": [], "tasks": ["T013"]}
     tasks = [{"id": "T013", "done": False, "srs": ["SR-002"], "mentions": [],
-              "text": "Test in backend/tests/test_auth.py, not backend/src/auth.py or other/backend/tests/test_b.py"}]
+              "text": "Test in backend/tests/auth_cases.py, not backend/src/auth.py or other/backend/tests/cases.py"}]
     cfg = {"verification": {"test_dirs": ["backend/tests", "./web/e2e/"]}}
-    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["backend/tests/test_auth.py"]
-    tasks[0]["text"] = "Test in web/e2e/login.spec.ts and tests/test_c.py"
-    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["web/e2e/login.spec.ts"]
+    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["backend/tests/auth_cases.py"]
+    tasks[0]["text"] = "Test in web/e2e/login.ts and tests/cases.py"
+    assert list(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["web/e2e/login.ts"]
+    # a colocated test file counts wherever it lives
+    tasks[0]["text"] = "Test in src/components/Panel.test.ts and pkg/auth_test.go, not src/components/Panel.ts"
+    assert sorted(engine.named_evidence(rag_repo, req, tasks, cfg)) == ["pkg/auth_test.go", "src/components/Panel.test.ts"]
 
 
 def test_sentence_with_then_inside_a_clause_splits_on_the_commas(engine):

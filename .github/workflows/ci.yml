@@ -12,17 +12,31 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.13"]
+        python: ["3.9", "3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Run tests
+        # jsonschema only cross-checks the engine's built-in validator; the engine never needs it
         run: uv run --python ${{ matrix.python }} --with pytest --with pyyaml --with jsonschema pytest -q -p no:cacheprovider
       - name: Engine smoke (bash wrapper)
         if: runner.os != 'Windows'
         run: |
           scripts/bash/threatspec.sh validate tests/fixtures/rag-assistant/specs/007-rag-assistant/threat-model.yaml
           scripts/bash/threatspec.sh --repo tests/fixtures/rag-assistant --feature-dir specs/007-rag-assistant check --format sarif --output /tmp/threatspec.sarif || test $? -le 2
+          scripts/bash/threatspec.sh doctor
+      - name: Wrapper reports missing dependencies offline (exit 69)
+        if: runner.os != 'Windows'
+        run: |
+          shims="$(mktemp -d)"
+          printf '#!/bin/sh\nexit 1\n' > "$shims/python3"; cp "$shims/python3" "$shims/python"; chmod +x "$shims"/python*
+          set +e
+          UV_OFFLINE=1 UV_CACHE_DIR="$(mktemp -d)" PATH="$shims:$(dirname "$(command -v uv)"):/usr/bin:/bin" \
+            scripts/bash/threatspec.sh paths --json 2> /tmp/err.txt
+          code=$?
+          set -e
+          cat /tmp/err.txt
+          test "$code" -eq 69 && grep -q "missing dependencies" /tmp/err.txt
       - name: Engine smoke (PowerShell wrapper)
         if: runner.os == 'Windows'
         shell: pwsh
