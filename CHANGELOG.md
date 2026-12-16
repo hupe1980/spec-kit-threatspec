@@ -46,6 +46,11 @@ Field feedback from sixteen projects running 0.4.3. This release breaks compatib
 - The catalog entry lists its tools: Python ≥3.9 and PyYAML (required) and uv (optional).
 - CI tests Python 3.9, 3.11, and 3.13 and runs the wrappers offline.
 
+### Fixed
+
+- The engine writes UTF-8 to stdout and stderr. On Windows a pipe, which is how agents read the engine, defaulted to the ANSI code page, and a report containing `→` or `—` raised `UnicodeEncodeError`.
+- The reinstall check compares the configuration with the template regardless of line endings, so a Windows checkout no longer hides a reset configuration.
+
 ### Documentation
 
 - README, site, and command files cover exit codes 0/1/3/69, `ci` requirements before the first push, what a verdict was judged on, planning drift, test sources, the configuration check, and troubleshooting for reinstall resets, catalog lag, C15 after an upgrade, `PENDING CI`, and Rust tests in `src/`.

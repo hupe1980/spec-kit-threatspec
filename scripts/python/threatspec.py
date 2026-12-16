@@ -429,7 +429,7 @@ def config_problems(repo: Path, cfg: Dict[str, Any], model: Optional[Dict[str, A
                     "Remove evidence_markers (unset means none while specs/ is ignored) or set it to []"))
     backup, live = repo / CONFIG_BACKUP, repo / CONFIG_DIR / CONFIG_FILES[0]
     template = EXT_ROOT / "config-template.yml"
-    if backup.exists() and live.exists() and template.exists() and live.read_bytes() == template.read_bytes():
+    if backup.exists() and live.exists() and template.exists() and same_text(live, template):
         (old_doc, err), (new_doc, _) = read_yaml(backup), read_yaml(live)
         if err:
             out.append(("low", CONFIG_BACKUP.as_posix(), f"The configuration backup is not valid YAML ({err})",
@@ -442,6 +442,14 @@ def config_problems(repo: Path, cfg: Dict[str, Any], model: Optional[Dict[str, A
                                            + ", ".join(f"`{k}`" for k in differ),
                         "Run `threatspec.sh config restore` to bring it back (removed keys are reported afterwards)"))
     return out
+
+
+def same_text(a: Path, b: Path) -> bool:
+    """Equal content regardless of line endings (a Windows checkout or copy may turn LF into CRLF)."""
+    try:
+        return a.read_bytes().replace(b"\r\n", b"\n") == b.read_bytes().replace(b"\r\n", b"\n")
+    except OSError:
+        return False
 
 
 def flatten_config(doc: Any, prefix: str = "") -> Dict[str, Any]:
@@ -4025,7 +4033,19 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def utf8_streams() -> None:
+    """Reports carry →, —, × and ≥. On Windows a pipe (how agents read the engine) defaults to the ANSI code page,
+    where printing them raises UnicodeEncodeError: write UTF-8 everywhere."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            try:
+                stream.reconfigure(encoding="utf-8")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    utf8_streams()
     args = build_parser().parse_args(argv)
     return args.fn(args)
 

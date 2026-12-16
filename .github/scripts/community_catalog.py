@@ -108,7 +108,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
     raw = raw[:start] + body + raw[end:]
     raw = re.sub(r'^(  "updated_at": )"[^"]*"', lambda m: f'{m.group(1)}"{entry["updated_at"]}"', raw, count=1, flags=re.M)
     json.loads(raw)  # still valid JSON
-    args.community.write_text(raw, encoding="utf-8")
+    with args.community.open("w", encoding="utf-8", newline="") as fh:  # keep upstream's LF on Windows too
+        fh.write(raw)
     print(f"threatspec {(old or {}).get('version', '(new)')} → {entry['version']} in {args.community}")
     return 0
 
@@ -153,6 +154,9 @@ def cmd_issue_body(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # The issue body and messages carry non-ASCII text (→, —, ≥); a Windows console or pipe defaults to cp1252.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("apply", help="Rewrite the entry in a copy of the upstream catalog")
