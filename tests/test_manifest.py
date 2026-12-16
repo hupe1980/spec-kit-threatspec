@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -155,3 +156,51 @@ def test_preset_commands_keep_the_core_description():
         desc = yaml.safe_load(fm)["description"]
         assert desc.startswith(CORE_DESCRIPTIONS[t["name"]]), t["file"]
         assert "SR-###" in desc, t["file"]
+
+
+def test_community_catalog_update_touches_only_the_threatspec_entry(tmp_path):
+    """The release workflow rewrites Spec Kit's community catalog entry; nothing else in that file may change."""
+    import subprocess
+    import sys
+    upstream = tmp_path / "catalog.community.json"
+    upstream.write_text(
+        '{\n  "schema_version": "1.0",\n  "updated_at": "2026-01-01T00:00:00Z",\n  "extensions": {\n'
+        '    "aaa": { "id": "aaa", "tools": [ { "name": "git", "required": true } ] },\n'
+        '    "threatspec": {\n      "id": "threatspec",\n      "version": "0.1.0",\n      "verified": true,\n'
+        '      "downloads": 42,\n      "created_at": "2026-09-23T00:00:00Z"\n    },\n'
+        '    "zzz": { "id": "zzz", "name": "brace } in a \\"string\\"" }\n  }\n}\n', encoding="utf-8")
+    sha = "a" * 64
+    subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "community_catalog.py"), "apply", str(upstream),
+                    str(ROOT / "catalog.json"), "--sha256", sha], check=True, capture_output=True)
+    text = upstream.read_text(encoding="utf-8")
+    data = json.loads(text)
+    entry = data["extensions"]["threatspec"]
+    ours = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))["extensions"]["threatspec"]
+    assert entry["version"] == ours["version"] and entry["download_url"] == ours["download_url"]
+    assert entry["sha256"] == sha and entry["requires"] == ours["requires"]
+    assert entry["verified"] is True and entry["downloads"] == 42 and entry["created_at"] == "2026-09-23T00:00:00Z"
+    assert '"aaa": { "id": "aaa", "tools": [ { "name": "git", "required": true } ] },' in text  # untouched
+    assert data["extensions"]["zzz"]["name"] == 'brace } in a "string"'
+    assert data["updated_at"] != "2026-01-01T00:00:00Z"
+    assert not any(t["name"] == "jsonschema" for t in entry["requires"]["tools"])
+
+
+def test_community_catalog_issue_body_fills_every_required_form_field():
+    """Spec Kit takes catalog updates as Extension Submission issues; its workflow parses `### <label>` sections."""
+    import subprocess
+    import sys
+    sha = "b" * 64
+    out = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "community_catalog.py"), "issue-body",
+                          str(ROOT / "catalog.json"), str(ROOT / "extension.yml"), "--sha256", sha],
+                         check=True, capture_output=True, text=True).stdout
+    sections = dict(re.findall(r"^### (.+?)\n\n(.*?)(?=\n\n### |\Z)", out, re.S | re.M))
+    for label in ("Extension ID", "Extension Name", "Version", "Description", "Author", "Repository URL", "Download URL",
+                  "License", "Required Spec Kit Version", "Number of Commands", "Tags", "Key Features",
+                  "Testing Details", "Example Usage", "Proposed Catalog Entry", "SHA-256"):
+        assert sections.get(label, "").strip(), label
+    version = load_manifest()["extension"]["version"]
+    assert sections["Version"] == version and sections["SHA-256"].strip() == sha
+    entry = json.loads(sections["Proposed Catalog Entry"].strip().removeprefix("```json").removesuffix("```"))
+    assert entry["threatspec"]["sha256"] == sha and entry["threatspec"]["version"] == version
+    published = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))["extensions"]["threatspec"]["created_at"]
+    assert entry["threatspec"]["created_at"] == published  # an update never resets the first publication date

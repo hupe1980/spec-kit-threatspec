@@ -54,9 +54,9 @@ runs:
         [ -n "$FEATURE_DIR" ] && args+=(--feature-dir "$FEATURE_DIR")
         strict=()
         [ "$STRICT" = "true" ] && strict+=(--strict)
-        uv run --quiet --with pyyaml --with jsonschema python "$engine" "${args[@]}" check --format "$FORMAT" "${strict[@]}"
+        uv run --quiet --with 'pyyaml>=6,<7' python "$engine" "${args[@]}" check --format "$FORMAT" "${strict[@]}"
         code=$?
-        uv run --quiet --with pyyaml --with jsonschema python "$engine" "${args[@]}" check --format sarif --output threatspec.sarif "${strict[@]}" >/dev/null
+        uv run --quiet --with 'pyyaml>=6,<7' python "$engine" "${args[@]}" check --format sarif --output threatspec.sarif "${strict[@]}" >/dev/null
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         echo "sarif=threatspec.sarif" >> "$GITHUB_OUTPUT"
         exit 0

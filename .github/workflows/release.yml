@@ -2,7 +2,12 @@ name: Release
 
 # Tag `vX.Y.Z` → validate that extension.yml carries the same version, run the tests,
 # build threatspec-vX.Y.Z.zip (installable with `specify extension add threatspec --from <asset url>`),
-# and publish a GitHub Release with generated notes.
+# publish a GitHub Release with generated notes, and file the Extension Submission issue that moves
+# the entry in Spec Kit's community catalog to this release (Spec Kit takes catalog updates as issues;
+# its own workflow validates them and opens the catalog pull request). Filing the issue needs the
+# repository secret SPEC_KIT_CATALOG_TOKEN, a classic token with public_repo of the maintainer's
+# account (a fine-grained token cannot open issues in another owner's repository). Without it the
+# step prints how to file it by hand.
 
 on:
   push:
@@ -14,6 +19,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      CATALOG_TOKEN: ${{ secrets.SPEC_KIT_CATALOG_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -26,7 +33,7 @@ jobs:
           test "$tag" = "$manifest" || { echo "::error::extension.yml version ($manifest) does not match tag ($tag)"; exit 1; }
 
       - name: Run tests
-        run: uv run --with pytest --with pyyaml --with jsonschema pytest -q -p no:cacheprovider
+        run: uv run --with pytest --with pyyaml --with jsonschema pytest -q -p no:cacheprovider  # jsonschema: cross-check only
 
       - name: Build extension archive
         run: |
@@ -79,3 +86,27 @@ jobs:
             ```
 
             Release asset SHA-256: `${{ env.SHA256 }}`
+
+      - name: Submit the release to Spec Kit's community catalog
+        if: ${{ env.CATALOG_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.SPEC_KIT_CATALOG_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="[Extension]: Update ThreatSpec to ${GITHUB_REF_NAME}"
+          if [ -n "$(gh issue list --repo github/spec-kit --state all --search "\"${title}\" in:title" --json number --jq '.[].number')" ]; then
+            echo "::notice::an issue titled '${title}' already exists"; exit 0
+          fi
+          curl -fsSL -o /tmp/source.zip "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.zip"
+          sha="$(sha256sum /tmp/source.zip | cut -d' ' -f1)"
+          uv run --with pyyaml python .github/scripts/community_catalog.py issue-body catalog.json extension.yml \
+            --sha256 "$sha" > /tmp/submission.md
+          gh issue create --repo github/spec-kit --title "$title" --body-file /tmp/submission.md
+
+      - name: Explain the catalog submission when no token is configured
+        if: ${{ env.CATALOG_TOKEN == '' }}
+        run: |
+          echo "::warning::SPEC_KIT_CATALOG_TOKEN is not set, so Spec Kit's community catalog still lists the previous version."
+          echo "File the Extension Submission issue by hand (https://github.com/github/spec-kit/issues/new?template=extension_submission.yml);"
+          echo "  python3 .github/scripts/community_catalog.py issue-body catalog.json extension.yml --sha256 <sha256 of the tag's source zip>"
+          echo "prints every field."

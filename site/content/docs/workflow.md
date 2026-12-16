@@ -74,12 +74,30 @@ The deterministic checks need no agent:
 .specify/extensions/threatspec/scripts/bash/threatspec.sh check --feature-dir specs/007-rag-assistant --format sarif --output threatspec.sarif
 ```
 
-Upload the SARIF file with `github/codeql-action/upload-sarif` to see findings in the Security tab. Exit codes: `0` nothing above MEDIUM, `1` HIGH (or MEDIUM with `--strict`), `2` CRITICAL.
+Upload the SARIF file with `github/codeql-action/upload-sarif` to see findings in the Security tab.
+
+| Exit | `check` | `converge-apply` | wrapper |
+|---|---|---|---|
+| `0` | nothing above MEDIUM | converged | |
+| `1` | HIGH (or MEDIUM with `--strict`) | not converged | |
+| `2` | CRITICAL | | |
+| `3` | | pending CI: only `ci` requirements wait for their CI run | |
+| `69` | | | missing dependencies: no Python with PyYAML could be found or prepared |
+
+Exit `69` (`EX_UNAVAILABLE`) never comes from a check: a host can tell "the environment is not ready" from "the check failed". Offline, the wrapper runs a preflight before the engine; with `UV_OFFLINE=1` and an empty uv cache it exits `69` and prints how to prepare the environment:
+
+```bash
+threatspec.sh doctor                                   # which runtime would run; exit 69 when none can
+python3 -m pip install 'pyyaml>=6,<7'                  # or, once while online, fill uv's cache:
+uv run --with 'pyyaml>=6,<7' python -c 'import yaml'
+```
+
+Schema validation is built into the engine, so a model validates the same on every machine; PyYAML is the only dependency.
 
 The repository also ships a composite GitHub Action (`action.yml`) that runs the check, uploads SARIF under the `threatspec` category, and fails the job on HIGH/CRITICAL:
 
 ```yaml
-- uses: hupe1980/spec-kit-threatspec@v0.4.3
+- uses: hupe1980/spec-kit-threatspec@v0.5.0
   with:
     feature-dir: specs/007-rag-assistant
     strict: "false"          # "true" also fails on MEDIUM
@@ -127,7 +145,7 @@ Task lines are `- [ ] T001 …`; the engine also accepts `- [x]` (done), `- [~]`
 
 ## Tagging tests
 
-Converge finds evidence by searching `verification.test_dirs` for the requirement id. `SR-###` ids are feature-local, so write the feature-qualified marker in every security test:
+Converge finds evidence by searching test sources for the requirement id. `SR-###` ids are feature-local, so write the feature-qualified marker in every security test:
 
 ```python
 # 007-rag-assistant/SR-003: retrieved documents are delimited as untrusted data
@@ -139,7 +157,9 @@ def test_rag_assistant_sr_003_injected_instruction_is_ignored(): ...
 it("007-rag-assistant/SR-003: injected instruction is ignored", () => { /* … */ });
 ```
 
-Any one of these forms is enough. The qualifier is the feature directory, which `converge-scan` prints as `evidence.marker`. Identifier forms need underscores (`test_rag_assistant_sr_003`); for CamelCase test names put the marker in a comment. A bare `SR-003` stops counting once a second feature defines `SR-003`. Projects that keep planning ids out of tracked files set `evidence_markers: []`; evidence then comes from test paths named in the requirement's `[SR-###]` tasks and `requirements[].evidence`. Full matching rules: [requirement id scope](@/docs/threat-model-format.md#requirement-id-scope).
+Any one of these forms is enough. The qualifier is the feature directory, which `converge-scan` prints as `evidence.marker`. Identifier forms need underscores (`test_rag_assistant_sr_003`); for CamelCase test names put the marker in a comment. A bare `SR-003` stops counting once a second feature defines `SR-003`. Projects that keep planning ids out of tracked files set `evidence_markers: []`, which is also the default while git ignores `specs/`; evidence then comes from test paths named in the requirement's `[SR-###]` tasks and `requirements[].evidence`.
+
+Test sources are the files under `verification.test_dirs`, colocated test files (`Panel.test.ts`, `auth_test.go`, `test_cli.py`; see `verification.test_patterns`), and Rust test code outside `tests/`: every item under `#[cfg(test)]` (the `mod tests { … }` block, not the rest of the file) and every out-of-line test module (`#[cfg(test)] mod tests;` makes `src/store/tests.rs` a test source). Predicates are parsed, so `cfg(all(test, unix))` counts and `cfg(not(test))` does not; a comment directly above the attribute belongs to the item. A line that only mentions an id (an example in a comment, a fixture string) in production code can carry `threatspec: ignore` to keep it out of C14. Full matching rules: [requirement id scope](@/docs/threat-model-format.md#requirement-id-scope).
 
 ## Requirements proven by a run
 
@@ -151,7 +171,32 @@ threatspec.sh record --requirement SR-006 -- cargo mutants --in-diff changes.dif
 threatspec.sh record --requirement SR-008 --ci-url https://github.com/org/repo/actions/runs/812 --result pass
 ```
 
-`record` runs the command once from the repository root and writes `security/records/SR-###-<time>.json`: command, exit code, stdout and stderr (the last 200 kB each, or none with `--no-output`), commit, whether the tree was dirty, and an adapter summary. The `cargo-deny` adapter lists advisory ids and the failed checks; the `cargo-mutants` adapter reads `mutants.out/outcomes.json` and lists missed mutants. `converge-scan` lists records per requirement with `current` (taken at this commit on a clean tree). A `scan` or `ci` requirement is verified only by a passing record of it, and its remediation task asks for one instead of a test. Records may hold command output; check it before committing them.
+`record` runs the command once from the repository root and writes `security/records/SR-###-<time>.json`: command, exit code, stdout and stderr (the last 200 kB each, or none with `--no-output`), the commit, the working-tree state (below), and an adapter summary. The `cargo-deny` adapter lists advisory ids and the failed checks; the `cargo-mutants` adapter reads `mutants.out/outcomes.json` and lists missed mutants. `converge-scan` lists records per requirement with `current`. A `scan` requirement is verified only by a passing, current record of it; a `ci` requirement only by a CI record (`--ci-url`), and its remediation task asks for one instead of a test. Records may hold command output; check it before committing them.
+
+### `ci` requirements before the first push
+
+A feature that adds a CI job cannot have a CI run of it before the push. Run the CI command locally and record it:
+
+```bash
+threatspec.sh record --requirement SR-008 -- cargo deny check      # the command the CI job runs
+```
+
+Converge then judges the requirement `pending-ci` (evidence: that record) instead of `verified`. A run in which everything else converges reports `PENDING CI` (exit `3`) and appends no task for it, so `tasks.md` can be completed before the push. A threat whose requirements are all verified or `pending-ci` stays `open` in the model but does not block, even at `block_on` severity; the report lists it under "Threats waiting only on CI". After the push, `record --ci-url <run> --result pass` and converge again; the requirement becomes `verified`. When a `ci` verdict is refused, the message names the cause: no record file, a record of another requirement, a failed run, or a command record where a CI record is needed.
+
+## What a verdict was judged on
+
+A verdict judges the code in the working tree, which may differ from the last commit. Every verification entry and record therefore carries:
+
+| Field | Meaning |
+|---|---|
+| `commit` | short `HEAD` |
+| `worktree` | `clean`, or `modified` when tracked files changed or non-ignored untracked files exist (Cargo compiles an untracked module and discovers an untracked test, so they count). Files under `specs/` and `.specify/`, and ignored files, never count. |
+| `worktree_digest` | `sha256:` over the modified paths and their contents: the exact tree, reproducible |
+| `evidence_sha256` | SHA-256 of the cited evidence file |
+
+The convergence report heads with "Judged on base `54c4118`, working tree modified (3 paths, sha256:…)" and lists the paths; on a clean tree it says "Judged on `54c4118` (clean)". A command record stays `current` while the tree is identical (same commit, same digest), so a record taken on uncommitted code still proves that code. A CI record proves a pushed commit and is `current` only while the tree is clean.
+
+A `verified` verdict must cite a file in the repository; a `::name` pointer must name something in that file (`src/verify.rs::tests::rejects_forged` checks `rejects_forged`), and a `:line` pointer must lie inside it.
 
 ## An independent judge
 
@@ -160,6 +205,10 @@ Run converge in a fresh session (or a separate agent given only the converge com
 ## Re-running converge
 
 `converge-apply` is idempotent on the not-converged path: a gap that already has an unchecked task in a `Security Convergence` phase is not duplicated, and no new phase is appended when there is nothing to add. Once that task is checked off but the requirement still fails verification, the next run appends a fresh task.
+
+## Planning drift in converge
+
+Converge's scoreboard reports "Planning drift" for `spec.md` and `plan.md` (never the code) and names the changed sections and the next step, like C9: `threatspec.sh rehash` when only wording sections changed and the edit adds nothing the model describes, otherwise the model command.
 
 ## Partial convergence runs
 

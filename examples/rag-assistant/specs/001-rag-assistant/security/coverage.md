@@ -9,14 +9,20 @@ Surfaces present: agent-autonomy, audit-relevant, authentication, authorization,
 | stride | credential-theft | Spoofing | authentication | yes | **threat** | `threat.sso-session-replay` |  |
 | stride | identity-spoofing | Spoofing | authentication, network-boundary | yes | **uncovered** | — |  |
 | stride | integrity-check-mistaken-for-authentication | Spoofing | — | yes | **uncovered** | — |  |
+| stride | signature-domain-confusion | Spoofing | authentication | yes | **uncovered** | — |  |
 | stride | data-tampering-in-transit | Tampering | network-boundary | yes | **threat** | `threat.in-transit-tampering` |  |
 | stride | data-tampering-at-rest | Tampering | persistent-store | yes | **threat** | `threat.kb-out-of-band-tamper` |  |
+| stride | durability-failure | Tampering | persistent-store | yes | **uncovered** | — |  |
+| stride | stale-derived-state | Tampering | derived-state | no | **surface-absent** | — |  |
+| stride | output-integrity | Tampering | derived-output | no | **surface-absent** | — |  |
+| stride | unsafe-build-configuration | Tampering | third-party-code | no | **surface-absent** | — |  |
 | stride | injection | Tampering | external-input | yes | **threat** | `threat.question-backend-injection` |  |
 | stride | dependency-compromise | Tampering | third-party-code | no | **surface-absent** | — |  |
 | stride | missing-audit-trail | Repudiation | audit-relevant | yes | **threat** | `threat.ticket-log-unattributable` |  |
 | stride | sensitive-data-exposure | Information Disclosure | — | yes | **threat** | `threat.conversation-log-exposure` |  |
 | stride | cross-tenant-leak | Information Disclosure | shared-tenant | no | **not-applicable** | — | no shared-tenant surface: spec.md describes one internal assistant over 'our knowledge base'; no tenants are named |
 | stride | resource-exhaustion | Denial of Service | external-input | yes | **threat** | `threat.question-flood` |  |
+| stride | operational-degradation | Denial of Service | external-dependency | no | **surface-absent** | — |  |
 | stride | broken-access-control | Elevation of Privilege | authorization | yes | **threat** | `threat.kb-unauthorized-publish` |  |
 | stride | privilege-escalation-via-config | Elevation of Privilege | persistent-store | yes | **no-threat-detected** | — | persistent-store surface present, but spec.md names no runtime configuration or secret store written by the feature; the ticket API credential is covered by threat.needs-clarification-ticket-api-identity and threat.ticket-tool-overprivileged |
 | llm | prompt-injection-direct | Tampering | llm-inference | yes | **threat** | `threat.direct-prompt-injection` |  |
@@ -65,4 +71,4 @@ Surfaces present: agent-autonomy, audit-relevant, authentication, authorization,
 
 Needs clarification (no requirement expected): `threat.needs-clarification-document-visibility`, `threat.needs-clarification-model-hosting`, `threat.needs-clarification-retention`, `threat.needs-clarification-ticket-api-identity`
 
-**Uncovered techniques** (surfaces present, no threat, no disposition): identity-spoofing, integrity-check-mistaken-for-authentication
+**Uncovered techniques** (surfaces present, no threat, no disposition): identity-spoofing, integrity-check-mistaken-for-authentication, signature-domain-confusion, durability-failure

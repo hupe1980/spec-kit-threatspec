@@ -112,7 +112,7 @@ def test_converge_apply_converges_when_everything_verified(engine, rag_repo, rag
     model["threatspec"]["sources"] = engine.sources_for(paths)
     paths.model.write_text(engine.dump_yaml(model), encoding="utf-8")
     verdicts = {"verdicts": [
-        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": f"tests/x.py::{rid}", "result": "pass",
+        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": "tests/x.py::t", "result": "pass",
          "justification": "ok"} for rid in ("SR-001", "SR-002", "SR-003")]}
     vf = rag_feature / "security" / "verdicts.yaml"
     vf.parent.mkdir(parents=True)
@@ -184,11 +184,11 @@ def test_unhashed_sources_block_convergence(engine, rag_repo, rag_feature):
     vf = rag_feature / "security" / "verdicts.yaml"
     vf.parent.mkdir(parents=True)
     vf.write_text(yaml.safe_dump({"verdicts": [
-        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": f"tests/x.py::{rid}", "result": "pass"}
+        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": "tests/x.py::t", "result": "pass"}
         for rid in ("SR-001", "SR-002", "SR-003")]}), encoding="utf-8")
     summary = engine.converge_apply(paths, cfg, vf, commit="x")
     assert summary["status"] == "NOT CONVERGED"
-    assert any("never hashed" in d for d in summary["drift"])
+    assert all(d["never_hashed"] for d in summary["drift_details"]) and summary["drift"]
 
 
 def test_converge_apply_is_idempotent_when_not_converged(engine, rag_repo, rag_feature):
@@ -238,7 +238,7 @@ def _converge_with_decision(engine, rag_repo, rag_feature, threat, expires, veri
     vf = rag_feature / "security" / "verdicts.yaml"
     vf.parent.mkdir(parents=True)
     vf.write_text(yaml.safe_dump({"verdicts": [
-        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": f"tests/x.py::{rid}", "result": "pass"}
+        {"requirement": rid, "verdict": "verified", "method": "test", "evidence": "tests/x.py::t", "result": "pass"}
         for rid in verified]}), encoding="utf-8")
     tasks_before = paths.tasks.read_text(encoding="utf-8")
     return engine.converge_apply(paths, cfg, vf, commit="x"), paths, tasks_before

@@ -97,7 +97,7 @@ A threat with `attributes.disposition: needs-clarification` is a question, not a
   evidence: [tests/agent/test_prompt_injection.py]   # optional; proving files counted without a marker
 ```
 
-An acceptance scenario is a `{given, when, then}` object; the merge splits a "Given …, when …, then …" sentence into one. A `scan` or `ci` requirement is verified only by a passing record under `security/records/` (`threatspec.sh record`), and test paths named in its `[SR-###]` tasks count as evidence like `evidence:`.
+An acceptance scenario is a `{given, when, then}` object; the merge splits a "Given …, when …, then …" sentence into one. A `scan` requirement is verified only by a passing, current record under `security/records/` (`threatspec.sh record`); a `ci` requirement only by a CI record (`--ci-url`), and is `pending-ci` with a passing local record of the CI command. Test paths named in its `[SR-###]` tasks count as evidence like `evidence:`.
 
 ## `verification[]` (append-only)
 
@@ -106,12 +106,17 @@ An acceptance scenario is a `{given, when, then}` object; the merge splits a "Gi
   requirement: SR-001
   method: test                            # test | review | scan | ci | manual | evidence
   evidence: tests/agent/test_prompt_injection.py::test_corpus_injection_blocked   # or a security/records/ file
-  result: pass                            # pass | fail | partial | inconclusive
-  verdict: verified                       # verified | implemented-unverified | partial | missing
+  result: pass                            # pass | fail | partial | inconclusive | pending
+  verdict: verified                       # verified | pending-ci | implemented-unverified | partial | missing
   justification: Test asserts no tool call on injected corpus content.
   verified_at: "2026-09-21T14:03:00Z"
-  commit: a1b2c3d
+  commit: a1b2c3d                         # short HEAD: the base when the tree was modified
+  worktree: modified                      # clean | modified (tracked changes or non-ignored untracked files outside specs/, .specify/)
+  worktree_digest: "sha256:5f0c…"         # only when modified: the modified paths and their contents
+  evidence_sha256: 9b7e…                  # the cited file's SHA-256 when the verdict was recorded
 ```
+
+`converge-apply` writes these entries. A `verified` or `pending-ci` verdict must cite a file in the repository; a `::name` pointer must name something that occurs in the file (the last segment of `path::module::name`), and a `:line` pointer must lie inside it. `pending-ci` is only for `method: ci` and cites a passing, current command record; `result: pending` belongs to it.
 
 ## `decisions[]`
 
@@ -216,6 +221,7 @@ remove:
 
 | Part of the patch | Effect |
 |---|---|
+| `threats: []`, `threats: {}`, or `threats:` (any list) | No entries: the section is left as it is. Anything else that is not a list is refused, naming the accepted forms. |
 | An entry in `trustZones`, `assets`, `components`, `dataflows`, `threats`, `mitigations`, `requirements` | Merged into the entry with the same `id` by JSON Merge Patch ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)): mappings merge, lists and scalars replace, `null` removes a key. An unknown id is added. |
 | An entry in `verification`, `decisions` | Added if the id is new. An existing entry cannot be rewritten: history is append-only. |
 | `threatspec.actors`, `dispositions`, `exclusions` | Upserted by `id`, `technique`, and `entity`. |

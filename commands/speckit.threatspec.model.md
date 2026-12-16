@@ -74,7 +74,7 @@ export FEATURE_DIR="<FEATURE_DIR from JSON>"
 export SECURITY_DIR="<SECURITY_DIR from JSON>"
 ```
 
-If `FEATURE_DIR` is null or `EXISTS.spec` is false, STOP and tell the user to run `__SPECKIT_COMMAND_SPECIFY__` first (or pass `--feature-dir`). If the engine cannot run (no Python with PyYAML and no `uv`), STOP with the wrapper's message; do not hand-write the model without validation.
+If `FEATURE_DIR` is null or `EXISTS.spec` is false, STOP and tell the user to run `__SPECKIT_COMMAND_SPECIFY__` first (or pass `--feature-dir`). If the wrapper exits `69` (no Python with PyYAML, or `uv` cannot fetch it offline), STOP and relay the preparation command it prints; do not hand-write the model without validation. Repeat each `CONFIG_WARNINGS` entry in your report: an unknown or removed configuration key has no effect, and a configured baseline that does not exist gives the model `extends: null`.
 
 Then load:
 
@@ -108,7 +108,9 @@ From `spec.md` (user stories, functional requirements, key entities, edge cases,
 
 ### 3. Threat enumeration: what can go wrong?
 
-For each profile technique, decide one outcome and give a checkable `reason` in every case. `threatspec.dispositions` holds only `not-applicable` and `no-threat-detected`; a threat is a `threats[]` entry, never a disposition:
+For each profile technique, decide one outcome and give a checkable `reason` in every case. `threatspec.dispositions` holds only `not-applicable` and `no-threat-detected`; a threat is a `threats[]` entry, never a disposition. On an update after an extension upgrade, check C15 names techniques the model has never evaluated: evaluate those with a patch (a threat, or a disposition) rather than regenerating the model.
+
+File each threat under the technique that fits it. Some exposures need no attacker, and STRIDE has techniques for them: a torn or unsynced write (`durability-failure`), a cache or index answering from stale data (`stale-derived-state`), an output that misstates its source (`output-integrity`), a feature combination that builds but fails at runtime (`unsafe-build-configuration`), and availability lost to a down peer, a retry storm, or log flooding (`operational-degradation`). One key signing several message kinds is `signature-domain-confusion`. Do not force such a threat under `missing-audit-trail` or `dependency-compromise`; if nothing fits, use the closest technique and say so in the threat's `description`.
 
 - **Not applicable**: a required surface is absent. Record `{technique, disposition: not-applicable, reason}` in `threatspec.dispositions` (e.g. "no retrieval-path surface: the feature performs no retrieval").
 - **No threat detected**: the surface exists, you evaluated the elements it applies to, and found no concrete exposure. Record `{technique, disposition: no-threat-detected, reason}` naming what you checked.
